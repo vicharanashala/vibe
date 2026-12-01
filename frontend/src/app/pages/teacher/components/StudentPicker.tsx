@@ -92,13 +92,20 @@ export function StudentPicker({
       <div className="relative">
         <Input
           value={inputValue}
-          disabled={disabled || loading}
-          placeholder={loading ? "Loading students…" : placeholder}
+          disabled={disabled}
+          placeholder={placeholder}
           onFocus={() => {
-            setOpen(true);
-            setQuery("");
-            setHighlight(0);
-            onSearchChange?.("");
+            // Only reset when opening fresh — keep the existing query if the
+            // dropdown is already open (e.g. input briefly lost focus due to a
+            // loading state flip) so the user's partial search isn't wiped.
+            if (!open) {
+              setOpen(true);
+              setQuery("");
+              setHighlight(0);
+              onSearchChange?.("");
+            } else {
+              setOpen(true);
+            }
           }}
           onChange={(e) => {
             const val = e.target.value;
@@ -134,7 +141,13 @@ export function StudentPicker({
 
       {open ? (
         <div className="absolute z-50 mt-1 w-full max-h-60 overflow-auto rounded-md border border-input bg-background shadow-md">
-          {filtered.length === 0 ? (
+          {loading && (
+            <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground border-b">
+              <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+              Searching…
+            </div>
+          )}
+          {filtered.length === 0 && !loading ? (
             <div className="px-3 py-2 text-sm text-muted-foreground">
               {options.length === 0 ? "No students found" : "No matches"}
             </div>
