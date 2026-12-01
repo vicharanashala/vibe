@@ -198,9 +198,12 @@ export class CourseTransferService extends BaseService {
             order: ref.order,
             isHidden: item.isHidden ?? false,
             isOptional: item.isOptional ?? false,
-            // The item's study-mode setting lives on its ItemsGroup ref.
+            // The item's study-mode and strict-mode settings live on its ItemsGroup ref.
             ...(ref.studyModeEnabled != null
               ? {studyModeEnabled: ref.studyModeEnabled}
+              : {}),
+            ...(ref.strictModeEnabled != null
+              ? {strictModeEnabled: ref.strictModeEnabled}
               : {}),
             ...(ref.isLocked != null ? {isLocked: ref.isLocked} : {}),
             details: item.details ? {...(item.details as object)} : undefined,
@@ -232,6 +235,9 @@ export class CourseTransferService extends BaseService {
           ...(section.studyModeEnabled != null
             ? {studyModeEnabled: section.studyModeEnabled}
             : {}),
+          ...(section.strictModeEnabled != null
+            ? {strictModeEnabled: section.strictModeEnabled}
+            : {}),
           ...(section.isLocked != null ? {isLocked: section.isLocked} : {}),
           items,
         });
@@ -244,6 +250,9 @@ export class CourseTransferService extends BaseService {
         isHidden: module.isHidden ?? false,
         ...(module.studyModeEnabled != null
           ? {studyModeEnabled: module.studyModeEnabled}
+          : {}),
+        ...(module.strictModeEnabled != null
+          ? {strictModeEnabled: module.strictModeEnabled}
           : {}),
         ...(module.isLocked != null ? {isLocked: module.isLocked} : {}),
         sections,
@@ -517,6 +526,12 @@ export class CourseTransferService extends BaseService {
                       bundleSection.items[index].studyModeEnabled,
                   }
                 : {}),
+              ...(bundleSection.items[index].strictModeEnabled != null
+                ? {
+                    strictModeEnabled:
+                      bundleSection.items[index].strictModeEnabled,
+                  }
+                : {}),
               ...(bundleSection.items[index].isLocked != null
                 ? {isLocked: bundleSection.items[index].isLocked}
                 : {}),
@@ -533,6 +548,9 @@ export class CourseTransferService extends BaseService {
           isHidden: bundleSection.isHidden ?? false,
           ...(bundleSection.studyModeEnabled != null
             ? {studyModeEnabled: bundleSection.studyModeEnabled}
+            : {}),
+          ...(bundleSection.strictModeEnabled != null
+            ? {strictModeEnabled: bundleSection.strictModeEnabled}
             : {}),
           ...(bundleSection.isLocked != null
             ? {isLocked: bundleSection.isLocked}
@@ -552,6 +570,9 @@ export class CourseTransferService extends BaseService {
         isHidden: bundleModule.isHidden ?? false,
         ...(bundleModule.studyModeEnabled != null
           ? {studyModeEnabled: bundleModule.studyModeEnabled}
+          : {}),
+        ...(bundleModule.strictModeEnabled != null
+          ? {strictModeEnabled: bundleModule.strictModeEnabled}
           : {}),
         ...(bundleModule.isLocked != null
           ? {isLocked: bundleModule.isLocked}

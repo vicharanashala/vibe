@@ -15,6 +15,7 @@ import {
   ICurrentProgressPath,
   IEnrollment,
   EnrollmentRole,
+  resolveStrictMode,
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { ProgressRepository } from '#shared/database/providers/mongo/repositories/ProgressRepository.js';
@@ -688,6 +689,68 @@ class ProgressService extends BaseService {
     return this.enrollmentRepo.bulkUpdateEnrollments(bulkOps, session);
   }
 
+  /**
+   * Recomputes both completedItemsCount and percentCompleted for every
+   * enrollment in a course version (used when strict-mode membership changes
+   * so previously completed items removed from or restored to strict mode are
+   * reflected immediately).
+   */
+  async recomputeStrictEnrollmentProgress(
+    enrollments: any[],
+    courseId: string,
+    versionId: string,
+    totalItems: number,
+    session?: ClientSession,
+  ) {
+    if (enrollments.length === 0) return null;
+
+    if (this.isGuruSetu(courseId, versionId)) {
+      return this.updateEnrollmentProgressPercentBulk(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+    }
+
+    const bulkOps = await Promise.all(
+      enrollments.map(async enrollment => {
+        const userId = enrollment.userId?.toString();
+        const cohort = enrollment.cohortId?.toString();
+        const completedItems = await this.progressRepository.getCompletedItems(
+          userId,
+          courseId,
+          versionId,
+          cohort,
+          session,
+        );
+        const completedItemsCount = new Set(completedItems).size;
+        const percentCompleted = Math.min(
+          100,
+          this._calculateProgress(totalItems, completedItemsCount),
+        );
+
+        return {
+          updateOne: {
+            filter: {
+              _id: new ObjectId(enrollment._id),
+            },
+            update: {
+              $set: {
+                completedItemsCount,
+                percentCompleted,
+                updatedAt: new Date(),
+              },
+            },
+          },
+        };
+      }),
+    );
+
+    return this.enrollmentRepo.bulkUpdateEnrollments(bulkOps, session);
+  }
+
   // Helper to calculate progress based on completed items
   private _calculateProgress(
     totalItems: number,
@@ -777,6 +840,16 @@ class ProgressService extends BaseService {
     // bypass beyond what already governs access to the item.
     if (progress.currentItem.toString() !== itemId) {
       const courseVersion = await this.courseRepo.readVersion(courseVersionId);
+      if (
+        !(await this.isItemStrictModeEnabled(
+          courseVersion,
+          moduleId,
+          sectionId,
+          itemId,
+        ))
+      ) {
+        return;
+      }
       const previousItem = await this.getPreviousItemInSequence(
         courseVersion,
         moduleId,
@@ -886,6 +959,24 @@ class ProgressService extends BaseService {
     );
   }
 
+  private async isItemStrictModeEnabled(
+    courseVersion: ICourseVersion | null | undefined,
+    moduleId: string,
+    sectionId: string,
+    itemId: string,
+  ): Promise<boolean> {
+    const mod = courseVersion?.modules?.find(
+      m => m.moduleId?.toString() === moduleId,
+    );
+    const sec = mod?.sections?.find(s => s.sectionId?.toString() === sectionId);
+    const itemsGroup =
+      sec?.itemsGroupId && this.itemRepo?.readItemsGroup
+        ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
+        : null;
+    const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
+    return resolveStrictMode(ref, sec, mod).enabled;
+  }
+
   public async getNextItemInSequence(
     courseVersion: ICourseVersion,
     moduleId: string,
@@ -897,126 +988,82 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    let isLastItem = false;
-    let isLastSection = false;
-    let isLastModule = false;
-
-    // Check if the moduleId is the last module in the course
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
-      a.order.localeCompare(b.order),
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
-    const lastModule = sortedModules[sortedModules.length - 1].moduleId;
-    if (lastModule?.toString() === moduleId) {
-      isLastModule = true;
-    }
-
-    // Check if the sectionId is the last section in the module
-    const sortedSections = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.sort((a, b) => a.order.localeCompare(b.order));
-    const lastSection = sortedSections?.[sortedSections.length - 1].sectionId;
-    if (lastSection?.toString() === sectionId) {
-      isLastSection = true;
-    }
-
-    // Check if the itemId is the last item in the section
-    const itemsGroupId = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.find(
-        section => section.sectionId?.toString() === sectionId,
-      )?.itemsGroupId;
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      itemsGroupId?.toString(),
+    const modIndex = sortedModules.findIndex(
+      m => m.moduleId?.toString() === moduleId,
     );
-    if (itemsGroup && itemsGroup.items) {
-      itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    }
-    /**
-     * A section can legitimately end up with nothing visible — every item hidden
-     * or soft-deleted — and the filter above then leaves an empty array. Indexing
-     * it threw "Cannot read properties of undefined (reading '_id')", which
-     * surfaced as a 500 on stopItem and left the learner unable to complete the
-     * item at all. Treated as "last in this section" so sequencing moves on to the
-     * next section, matching how getFirstItemInSequence already guards this.
-     */
-    const sortedItems = (itemsGroup?.items ?? []).sort((a, b) =>
-      a.order.localeCompare(b.order),
+    if (modIndex === -1) return null;
+
+    const currentModule = sortedModules[modIndex];
+    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
-    const lastItem = sortedItems.length
-      ? sortedItems[sortedItems.length - 1]._id
-      : undefined;
-    if (!sortedItems.length || lastItem?.toString() === itemId) {
-      isLastItem = true;
-    }
+    const secIndex = sortedSections.findIndex(
+      s => s.sectionId?.toString() === sectionId,
+    );
+    if (secIndex === -1) return null;
 
-    // Handle when the item is the last item in the last section of the last module
-    if (isLastItem && isLastSection && isLastModule) {
-      return null;
-    }
+    const currentSection = sortedSections[secIndex];
+    const currentGroup = currentSection.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(
+          currentSection.itemsGroupId.toString(),
+        )
+      : null;
+    const rawVisibleItems = [...(currentGroup?.items ?? [])]
+      .filter((i: any) => !i.isHidden && !i.isDeleted)
+      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+    const currentItemIndex = rawVisibleItems.findIndex(
+      i => i._id?.toString() === itemId,
+    );
 
-    // Handle when the item is the last item in the last section but not the last module
-    if (isLastItem && isLastSection && !isLastModule) {
-      const currentModuleIndex = sortedModules.findIndex(
-        module => module.moduleId?.toString() === moduleId,
-      );
-      const nextModule = sortedModules[currentModuleIndex + 1];
-      const firstSection = nextModule?.sections.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        firstSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    if (currentItemIndex !== -1) {
+      for (let i = currentItemIndex + 1; i < rawVisibleItems.length; i++) {
+        const candidate = rawVisibleItems[i];
+        if (resolveStrictMode(candidate, currentSection, currentModule).enabled) {
+          return {
+            moduleId,
+            sectionId,
+            itemId: candidate._id.toString(),
+            completed: false,
+          };
+        }
       }
-      const firstItem = itemsGroup.items.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-
-      return {
-        moduleId: nextModule?.moduleId.toString(),
-        sectionId: firstSection?.sectionId.toString(),
-        itemId: firstItem._id.toString(),
-        completed: false,
-      };
     }
 
-    // Handle when the item is the last item in the section but not the last section
-    if (isLastItem && !isLastSection) {
-      const currentSectionIndex = sortedSections?.findIndex(
-        section => section.sectionId?.toString() === sectionId,
-      );
-      const nextSection = sortedSections?.[currentSectionIndex + 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        nextSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    for (let mi = modIndex; mi < sortedModules.length; mi++) {
+      const mod = sortedModules[mi];
+      const secs =
+        mi === modIndex
+          ? sortedSections
+          : [...(mod.sections ?? [])].sort((a, b) =>
+              (a.order || '').localeCompare(b.order || ''),
+            );
+      const startSec = mi === modIndex ? secIndex + 1 : 0;
+      for (let si = startSec; si < secs.length; si++) {
+        const sec = secs[si];
+        if (!sec.itemsGroupId) continue;
+        const group = await this.itemRepo.readItemsGroup(
+          sec.itemsGroupId.toString(),
+        );
+        const strictItems = [...(group?.items ?? [])]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[0]._id.toString(),
+            completed: false,
+          };
+        }
       }
-      const firstItem = itemsGroup.items.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-
-      return {
-        moduleId,
-        sectionId: nextSection?.sectionId.toString(),
-        itemId: firstItem._id.toString(),
-        completed: false,
-      };
-    }
-
-    if (!isLastItem) {
-      const currentItemIndex = sortedItems.findIndex(
-        item => item._id.toString() === itemId,
-      );
-      const nextItem = sortedItems[currentItemIndex + 1];
-
-      return {
-        moduleId,
-        sectionId,
-        itemId: nextItem._id.toString(),
-        completed: false,
-      };
     }
 
     return null;
@@ -1032,131 +1079,104 @@ class ProgressService extends BaseService {
     sectionId: string;
     itemId: string;
   } | null> {
-    let isFirstItem = false;
-    let isFirstSection = false;
-    let isFirstModule = false;
-
-    // order is missing on some legacy/partially-migrated documents (#1402
-    // hit the same thing for a different sort in this file) -- `|| ''`
-    // matches CourseVersionService.sortItemsByOrder's canonical guard, so an
-    // undefined order sorts first instead of crashing
-    // ("Cannot read properties of undefined (reading 'localeCompare')").
-    // getPreviousItemInSequence is now reachable from startItem's hot path
-    // (#1393's whole point is unsticking deadlocked students), so a legacy
-    // course crashing here would 500 the exact students this fix exists for.
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
       (a.order || '').localeCompare(b.order || ''),
     );
-    const firstModule = sortedModules[0].moduleId;
-    if (firstModule?.toString() === moduleId) {
-      isFirstModule = true;
-    }
-
-    const sortedSections = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-    // A module can genuinely have zero sections (right after creation, before
-    // its first section is added -- ModuleService.createModule's own "previous
-    // module has no sections" guard confirms this is a real authoring-time
-    // state). sortedSections?.[0] is then undefined (a valid array index, not
-    // a nullish base), so the `?.` on sortedSections alone doesn't protect the
-    // .sectionId access after it -- needs its own `?.` too.
-    const firstSection = sortedSections?.[0]?.sectionId;
-    if (firstSection?.toString() === sectionId) {
-      isFirstSection = true;
-    }
-
-    const itemsGroupId = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.find(
-        section => section.sectionId?.toString() === sectionId,
-      )?.itemsGroupId;
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      itemsGroupId?.toString(),
+    const modIndex = sortedModules.findIndex(
+      m => m.moduleId?.toString() === moduleId,
     );
-    if (itemsGroup && itemsGroup.items) {
-      itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    }
-    // Same empty-section guard as getNextItemInSequence: nothing visible means
-    // treat the item as first here, so we look to the previous section.
-    const sortedItems = (itemsGroup?.items ?? []).sort((a, b) =>
+    if (modIndex === -1) return null;
+
+    const currentModule = sortedModules[modIndex];
+    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
       (a.order || '').localeCompare(b.order || ''),
     );
-    const firstItem = sortedItems.length ? sortedItems[0]._id : undefined;
-    if (!sortedItems.length || firstItem?.toString() === itemId) {
-      isFirstItem = true;
+    if (sortedSections.length === 0) {
+      return {moduleId, sectionId: '', itemId: ''};
     }
 
-    if (isFirstItem && isFirstSection && isFirstModule) {
-      return null;
-    }
+    const secIndex = sortedSections.findIndex(
+      s => s.sectionId?.toString() === sectionId,
+    );
+    if (secIndex === -1) return null;
 
-    if (isFirstItem && isFirstSection && !isFirstModule) {
-      const currentModuleIndex = sortedModules.findIndex(
-        module => module.moduleId?.toString() === moduleId,
-      );
-      const prevModule = sortedModules[currentModuleIndex - 1];
-      const lastSection = prevModule?.sections.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[prevModule.sections.length - 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        lastSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    const currentSection = sortedSections[secIndex];
+    const currentGroup = currentSection.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(
+          currentSection.itemsGroupId.toString(),
+        )
+      : null;
+    const rawVisibleItems = [...(currentGroup?.items ?? [])]
+      .filter((i: any) => !i.isHidden && !i.isDeleted)
+      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+    const currentItemIndex = rawVisibleItems.findIndex(
+      i => i._id?.toString() === itemId,
+    );
+
+    if (currentItemIndex > 0) {
+      for (let i = currentItemIndex - 1; i >= 0; i--) {
+        const candidate = rawVisibleItems[i];
+        if (resolveStrictMode(candidate, currentSection, currentModule).enabled) {
+          return {
+            moduleId,
+            sectionId,
+            itemId: candidate._id.toString(),
+          };
+        }
       }
-      // Same as above: the previous module's last section can genuinely have
-      // zero items in its items group (a section created but not yet
-      // populated), leaving lastItem undefined -- matches the `?.`/`|| ''`
-      // guard the isFirstItem && !isFirstSection branch below already uses
-      // for the identical situation.
-      const lastItem = itemsGroup.items.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[itemsGroup.items.length - 1];
-
-      return {
-        moduleId: prevModule?.moduleId.toString(),
-        sectionId: lastSection?.sectionId.toString(),
-        itemId: lastItem?._id?.toString() || '',
-      };
     }
 
-    if (isFirstItem && !isFirstSection) {
-      const currentSectionIndex = sortedSections?.findIndex(
-        section => section.sectionId?.toString() === sectionId,
-      );
-      const prevSection = sortedSections?.[currentSectionIndex - 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        prevSection?.itemsGroupId?.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    let emptySectionFallback: {
+      moduleId: string;
+      sectionId: string;
+      itemId: string;
+    } | null = null;
+
+    for (let mi = modIndex; mi >= 0; mi--) {
+      const mod = sortedModules[mi];
+      const secs =
+        mi === modIndex
+          ? sortedSections
+          : [...(mod.sections ?? [])].sort((a, b) =>
+              (a.order || '').localeCompare(b.order || ''),
+            );
+      const startSec = mi === modIndex ? secIndex - 1 : secs.length - 1;
+      for (let si = startSec; si >= 0; si--) {
+        const sec = secs[si];
+        const group = sec.itemsGroupId
+          ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
+          : null;
+        const rawItems = group?.items ?? [];
+        const strictItems = [...rawItems]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[strictItems.length - 1]._id.toString(),
+          };
+        }
+        if (
+          !emptySectionFallback &&
+          rawItems.length === 0 &&
+          resolveStrictMode(undefined, sec, mod).enabled
+        ) {
+          emptySectionFallback = {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId?.toString() || '',
+            itemId: '',
+          };
+        }
       }
-      const lastItem = itemsGroup?.items?.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[itemsGroup.items.length - 1];
-
-      return {
-        moduleId,
-        sectionId: prevSection?.sectionId?.toString() || '',
-        itemId: lastItem?._id?.toString() || '',
-      };
     }
 
-    if (!isFirstItem) {
-      const currentItemIndex = sortedItems?.findIndex(
-        item => item._id.toString() === itemId,
-      );
-      const prevItem = sortedItems[currentItemIndex - 1];
-
-      return {
-        moduleId,
-        sectionId,
-        itemId: prevItem?._id?.toString() || '',
-      };
-    }
-
-    return null;
+    return emptySectionFallback;
   }
 
   public async getPreviousVideoItem(
@@ -1208,39 +1228,39 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
-      a.order.localeCompare(b.order),
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
 
-    const firstModule = sortedModules[0];
-    if (!firstModule) return null;
+    for (const mod of sortedModules) {
+      const sortedSections = [...(mod.sections ?? [])].sort((a, b) =>
+        (a.order || '').localeCompare(b.order || ''),
+      );
+      for (const sec of sortedSections) {
+        if (!sec.itemsGroupId) continue;
+        const itemsGroup = await this.itemRepo.readItemsGroup(
+          sec.itemsGroupId.toString(),
+        );
+        const strictItems = [...(itemsGroup?.items ?? [])]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[0]._id.toString(),
+            completed: false,
+          };
+        }
+      }
+    }
 
-    const sortedSections = [...firstModule.sections].sort((a, b) =>
-      a.order.localeCompare(b.order),
-    );
-    const firstSection = sortedSections[0];
-    if (!firstSection) return null;
-
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      firstSection.itemsGroupId.toString(),
-    );
-
-    if (!itemsGroup?.items?.length) return null;
-    itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    if (!itemsGroup.items.length) return null;
-
-    const sortedItems = [...itemsGroup.items].sort((a, b) =>
-      a.order.localeCompare(b.order),
-    );
-    const firstItem = sortedItems[0];
-    if (!firstItem) return null;
-
-    return {
-      moduleId: firstModule.moduleId.toString(),
-      sectionId: firstSection.sectionId.toString(),
-      itemId: firstItem._id.toString(),
-      completed: false,
-    };
+    return null;
   }
 
   private async findFirstIncompleteItemInSequence(
@@ -1940,12 +1960,25 @@ class ProgressService extends BaseService {
         session,
       );
 
-      const linearProgressionEnabled =
-        await this.getCourseSettingService().isLinearProgressionEnabled(
+      const [linearProgressionEnabled, courseVersion] = await Promise.all([
+        this.getCourseSettingService().isLinearProgressionEnabled(
           courseId,
           courseVersionId,
-        );
-      if (!linearProgressionEnabled && (courseId?.toString() !== GURU_SETU_COURSE_ID || courseVersionId?.toString() !== GURU_SETU_VERSION_ID)) {
+        ),
+        this.courseRepo.readVersion(courseVersionId),
+      ]);
+      const strictEnabled = await this.isItemStrictModeEnabled(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      );
+      if (
+        strictEnabled &&
+        !linearProgressionEnabled &&
+        (courseId?.toString() !== GURU_SETU_COURSE_ID ||
+          courseVersionId?.toString() !== GURU_SETU_VERSION_ID)
+      ) {
         const newProgress: Partial<IProgress> = {
           completed: isItemCompleted,
           currentModule: moduleId,
@@ -1961,7 +1994,7 @@ class ProgressService extends BaseService {
           newProgress,
           cohortId
         );
-      } else if (!linearProgressionEnabled) {
+      } else if (strictEnabled && !linearProgressionEnabled) {
         const newProgress: Partial<IProgress> = {
           completed: isItemCompleted,
           currentModule: moduleId,
@@ -2684,6 +2717,29 @@ class ProgressService extends BaseService {
       );
     }
 
+    // Items removed from strict mode must not count towards strict progress
+    // or advance/overwrite the strict-mode progress cursor.
+    if (
+      !(await this.isItemStrictModeEnabled(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      ))
+    ) {
+      if (!isSkipped && watchItemId) {
+        await this.progressRepository.stopItemTrackingForItem(
+          watchItemId,
+          userId,
+          courseId,
+          courseVersionId,
+          itemId,
+          cohortId,
+        );
+      }
+      return;
+    }
+
     // A video locked mid-watch doesn't complete. Finishing a quiz that was
     // already submitted is the exception: an attempt started before the lock
     // may finish, and the production app stops the lesson after submitting.
@@ -2966,6 +3022,7 @@ class ProgressService extends BaseService {
           guruProgress.percentCompleted,
           guruProgress.completedItemsCount,
           cohortId,
+          session,
         );
       }
 
@@ -2977,6 +3034,7 @@ class ProgressService extends BaseService {
         percentCompleted,
         completedCourseItemsCount,
         cohortId,
+        session,
       );
 
       // Detect the first time the student reaches the follow-up threshold so we
@@ -5333,6 +5391,7 @@ class ProgressService extends BaseService {
 
         for (const item of group.items) {
           if (item.isHidden) continue; // skip hidden items
+          if (!resolveStrictMode(item, section, module).enabled) continue;
           moduleItemIds.push(item._id.toString());
         }
       }

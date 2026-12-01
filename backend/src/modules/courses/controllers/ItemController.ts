@@ -98,6 +98,10 @@ import {
   StudyModeBody,
 } from '../classes/validators/StudyModeValidators.js';
 import {
+  ItemStrictModeResponse,
+  StrictModeBody,
+} from '../classes/validators/StrictModeValidators.js';
+import {
   ContentLockBody,
   ItemContentLockResponse,
 } from '../classes/validators/ContentLockValidators.js';
@@ -1365,6 +1369,71 @@ Accessible to:
       },
       changes: {
         after: {studyModeEnabled: body.studyModeEnabled},
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+
+    return result;
+  }
+
+  @OpenAPI({
+    summary: "Set this item's strict-mode setting",
+    description: `Includes or removes this item from strict mode and strict progress (overriding its section and module), or clears the setting (null) so it inherits again.<br/>
+Accessible to:
+- Instructors, managers, and teaching assistants of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put('/versions/:versionId/items/:itemId/strict-mode')
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(ItemStrictModeResponse, {
+    description: 'Item strict-mode setting updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(ItemNotFoundErrorResponse, {
+    description: 'Item not found',
+    statusCode: 404,
+  })
+  async updateStrictMode(
+    @Params() params: ItemProctoringParams,
+    @Body() body: StrictModeBody,
+    @Ability(getItemAbility) {ability, user},
+    @Req() req: Request,
+  ) {
+    const {versionId, itemId} = params;
+    const itemResource = subject('Item', {versionId: versionId});
+    if (!ability.can(ItemActions.Modify, itemResource)) {
+      throw new ForbiddenError(
+        'You do not have permission to modify this item',
+      );
+    }
+
+    const result = await this.itemService.updateItemStrictMode(
+      versionId,
+      itemId,
+      body.strictModeEnabled,
+    );
+
+    setAuditTrail(req, {
+      category: AuditCategory.ITEM,
+      action: AuditAction.ITEM_UPDATE_STRICT_MODE,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        itemId: ObjectId.createFromHexString(itemId),
+      },
+      changes: {
+        after: {strictModeEnabled: body.strictModeEnabled},
       },
       outcome: {
         status: OutComeStatus.SUCCESS,

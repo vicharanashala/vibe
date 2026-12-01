@@ -26,6 +26,8 @@ import { EnrollmentRepository } from '#root/shared/index.js';
 import { ObjectId } from 'mongodb';
 import { SETTING_TYPES } from '#root/modules/setting/types.js';
 import { CourseSettingService } from '#root/modules/setting/index.js';
+import { USERS_TYPES } from '#root/modules/users/types.js';
+import { ProgressService } from '#root/modules/users/services/ProgressService.js';
 
 @injectable()
 export class ModuleService extends BaseService {
@@ -41,6 +43,9 @@ export class ModuleService extends BaseService {
 
     @inject(SETTING_TYPES.CourseSettingService)
     private readonly courseSettingService: CourseSettingService,
+
+    @inject(USERS_TYPES.ProgressService)
+    private readonly progressService: ProgressService,
 
     @inject(GLOBAL_TYPES.Database)
     private readonly database: MongoDatabase,
@@ -237,6 +242,72 @@ export class ModuleService extends BaseService {
       version.updatedAt = new Date();
 
       return this.courseRepo.updateVersion(versionId, version, session);
+    });
+  }
+
+  /**
+   * Sets or clears this module's strict-mode setting. `null` clears it back to
+   * "inherit" (included in strict mode by default). Updates version item counts
+   * and enrolled students' strict progress.
+   */
+  public async updateModuleStrictMode(
+    versionId: string,
+    moduleId: string,
+    strictModeEnabled: boolean | null,
+  ) {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const version = await this.courseRepo.readVersion(versionId, session);
+      if (!version) throw new NotFoundError(`Version ${versionId} not found.`);
+      const module = version.modules.find(
+        m => m.moduleId?.toString() === moduleId,
+      );
+      if (!module) throw new NotFoundError(`Module ${moduleId} not found.`);
+
+      if (strictModeEnabled === null) {
+        delete module.strictModeEnabled;
+      } else {
+        module.strictModeEnabled = strictModeEnabled;
+      }
+      module.updatedAt = new Date();
+      version.updatedAt = new Date();
+
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const { totalItems, itemCounts } =
+        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+      version.totalItems = totalItems;
+      version.itemCounts = itemCounts;
+
+      const updatedVersion = await this.courseRepo.updateVersion(
+        versionId,
+        version,
+        session,
+      );
+
+      const courseId = version.courseId.toString();
+      const enrollments = await this.enrollmentRepo.getByCourseVersion(
+        courseId,
+        versionId,
+        session,
+      );
+      await this.progressService.recomputeStrictEnrollmentProgress(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+
+      return updatedVersion;
     });
   }
 
