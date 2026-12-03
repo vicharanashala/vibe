@@ -3381,10 +3381,35 @@ class ProgressService extends BaseService {
 
         // QUIZ and PROJECT completion depends on a submission this job must
         // not invent; only watch-duration items can be judged from timestamps.
-        if (!item || !WATCH_TIME_RECOVERABLE_ITEMS.has(item.type)) {
+        // QUIZ is the one exception: if a genuine submission already exists
+        // for this exact session (submittedAt at or after this orphan's own
+        // startTime, so an unrelated earlier attempt isn't mistaken for this
+        // one), that submission already proves completion on its own --
+        // closing the row here fabricates nothing, it just stops a watch-time
+        // row the quiz's own submit flow forgot to close from leaving the
+        // student stuck on an item they actually finished.
+        let quizSubmissionEndTime: Date | undefined;
+        if (!item) {
           rejectedIds.push(orphan._id);
           summary.skipped++;
           continue;
+        }
+        if (!WATCH_TIME_RECOVERABLE_ITEMS.has(item.type)) {
+          if (item.type === 'QUIZ') {
+            const submission =
+              await this.submissionRepository.findEarliestSubmissionAfter(
+                itemId,
+                userId,
+                orphan.startTime,
+                cohortId,
+              );
+            quizSubmissionEndTime = submission?.submittedAt;
+          }
+          if (!quizSubmissionEndTime) {
+            rejectedIds.push(orphan._id);
+            summary.skipped++;
+            continue;
+          }
         }
 
         // Without a heartbeat there is no evidence of time spent -- for VIDEO
@@ -3397,7 +3422,9 @@ class ProgressService extends BaseService {
         // lose its stop call before the first 15s heartbeat would otherwise
         // never be recoverable. Fall back to startTime (0 measured duration)
         // for BLOG, matching what the live path already accepts unconditionally.
-        if (!orphan.lastSeenAt && item.type !== 'BLOG') {
+        // Irrelevant for the QUIZ-via-submission path above: the submission
+        // is the evidence, not elapsed watch time.
+        if (!quizSubmissionEndTime && !orphan.lastSeenAt && item.type !== 'BLOG') {
           rejectedIds.push(orphan._id);
           summary.skipped++;
           continue;
@@ -3419,9 +3446,17 @@ class ProgressService extends BaseService {
           continue;
         }
 
-        const endTime = new Date(orphan.lastSeenAt ?? orphan.startTime);
+        const endTime =
+          quizSubmissionEndTime ??
+          new Date(orphan.lastSeenAt ?? orphan.startTime);
 
-        if (!this.isValidWatchTime({...orphan, endTime}, item)) {
+        // isValidWatchTime judges elapsed duration, which doesn't apply to
+        // the QUIZ-via-submission path -- the submission is what proves
+        // completion there, not time spent.
+        if (
+          !quizSubmissionEndTime &&
+          !this.isValidWatchTime({...orphan, endTime}, item)
+        ) {
           rejectedIds.push(orphan._id);
           summary.rejected++;
           continue;
