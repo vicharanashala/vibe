@@ -198,6 +198,16 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
   // Track if we've already auto-played the video
   const hasAutoPlayedRef = useRef(false)
 
+  /**
+   * Set while an autoplay-triggered playVideo() is muted. Browsers block
+   * unmuted autoplay that isn't tied to a direct user click/tap — which a
+   * setTimeout-driven call never is — so autoplay starts muted (always
+   * allowed) and this flag tells handlePlayerStateChange's PLAYING branch to
+   * unmute once playback has actually begun, restoring audio without
+   * re-triggering the autoplay policy check.
+   */
+  const autoplayMutedRef = useRef(false);
+
   // Track maxTime with a ref for synchronous updates (state updates are async)
   const maxTimeRef = useRef(startTimeSeconds);
 
@@ -427,6 +437,7 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
   useEffect(() => {
     setGracePeriodCompleted(false);
     hasAutoPlayedRef.current = false; // Reset autoplay flag for new video
+    autoplayMutedRef.current = false; // New video starts unmuted until autoplay (if any) mutes it
     maxTimeRef.current = startTimeSeconds; // Reset maxTime ref
     stopFailCountRef.current = 0; // Reset stop-failure retry counter
 
@@ -794,6 +805,8 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
           !doGesture &&
           !awayPaused) {
 
+          playerRef.current.mute?.();
+          autoplayMutedRef.current = true;
           playerRef.current.playVideo();
           setTimeout(() => { playerRef.current?.setPlaybackRate?.(playbackRate); }, 50);
           hasAutoPlayedRef.current = true;
@@ -950,10 +963,19 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
   const handlePageHide = useCallback(() => {
     const watchItemId = watchItemIdRef.current;
     const { currentCourse, seekForwardEnabled } = pageHideContextRef.current;
+    // stopInFlightRef deliberately NOT checked here: it's true for the exact
+    // duration of the ordinary (non-keepalive) stopItem.mutateAsync call this
+    // is meant to back up. If the tab closes mid-request, the browser kills
+    // that ordinary fetch outright (it isn't keepalive) -- so when this guard
+    // used to bail out on stopInFlightRef.current, both paths lost: the
+    // in-flight request never survives unload, and this keepalive
+    // replacement for it was refused for the same reason. The server side is
+    // already idempotent (stopItemTracking's endTime: { $exists: false }
+    // filter), so sending this even when a stop was already in flight is a
+    // safe no-op if that one happened to land first, not a duplicate-write risk.
     if (
       !progressStartedRef.current ||
       progressStoppedRef.current ||
-      stopInFlightRef.current ||
       !watchItemId ||
       !currentCourse
     ) {
@@ -1046,6 +1068,10 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
     }) {
       if (event.data === PLAYER_STATE.PLAYING) {
         setPlaying(true);
+        if (autoplayMutedRef.current) {
+          autoplayMutedRef.current = false;
+          event.target.unMute?.();
+        }
         if (!progressStartedRef.current) {
           handleSendStartItem();
           setVideoEnded(false);
@@ -1513,6 +1539,7 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
 
   // allow autoplay again
   hasAutoPlayedRef.current = false;
+  autoplayMutedRef.current = false;
 
   // reset max seek tracking
   maxTimeRef.current = startTimeSeconds;
