@@ -513,7 +513,37 @@ class SubmissionRepository {
 
     return !!passedSubmission;
   }
-  
+
+  /**
+   * The earliest genuine submission for this quiz/user (scoped to cohortId,
+   * same convention as isQuizAlreadyPassed) with submittedAt at or after
+   * `notBefore` -- used by the watch-time orphan recovery job to confirm a
+   * stale, never-closed watch session actually has a real submission behind
+   * it before closing the row, rather than inferring completion from
+   * elapsed time alone (which QUIZ/PROJECT deliberately never do). Scoping
+   * to submittedAt >= notBefore (the orphaned session's own startTime) keeps
+   * an unrelated earlier attempt from being mistaken for this one.
+   */
+  async findEarliestSubmissionAfter(
+    quizId: string,
+    userId: string,
+    notBefore: Date,
+    cohortId?: string,
+    session?: ClientSession,
+  ): Promise<ISubmission | null> {
+    await this.init();
+    const filter: any = {
+      quizId: new ObjectId(quizId),
+      userId: new ObjectId(userId),
+      submittedAt: {$gte: notBefore},
+      ...(cohortId ? {cohortId: new ObjectId(cohortId)} : {cohortId: null}),
+    };
+
+    return this.submissionResultCollection.findOne(filter, {
+      sort: {submittedAt: 1},
+      session,
+    });
+  }
 
 }
 
