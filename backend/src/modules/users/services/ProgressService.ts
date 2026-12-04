@@ -3115,10 +3115,35 @@ class ProgressService extends BaseService {
 
         // QUIZ and PROJECT completion depends on a submission this job must
         // not invent; only watch-duration items can be judged from timestamps.
-        if (!item || !WATCH_TIME_RECOVERABLE_ITEMS.has(item.type)) {
+        // QUIZ is the one exception: if a genuine submission already exists
+        // for this exact session (submittedAt at or after this orphan's own
+        // startTime, so an unrelated earlier attempt isn't mistaken for this
+        // one), that submission already proves completion on its own --
+        // closing the row here fabricates nothing, it just stops a watch-time
+        // row the quiz's own submit flow forgot to close from leaving the
+        // student stuck on an item they actually finished.
+        let quizSubmissionEndTime: Date | undefined;
+        if (!item) {
           rejectedIds.push(orphan._id);
           summary.skipped++;
           continue;
+        }
+        if (!WATCH_TIME_RECOVERABLE_ITEMS.has(item.type)) {
+          if (item.type === 'QUIZ') {
+            const submission =
+              await this.submissionRepository.findEarliestSubmissionAfter(
+                itemId,
+                userId,
+                orphan.startTime,
+                cohortId,
+              );
+            quizSubmissionEndTime = submission?.submittedAt;
+          }
+          if (!quizSubmissionEndTime) {
+            rejectedIds.push(orphan._id);
+            summary.skipped++;
+            continue;
+          }
         }
 
         // Without a heartbeat there is no evidence of time spent -- for VIDEO
@@ -3131,7 +3156,13 @@ class ProgressService extends BaseService {
         // lose its stop call before the first 15s heartbeat would otherwise
         // never be recoverable. Fall back to startTime (0 measured duration)
         // for BLOG, matching what the live path already accepts unconditionally.
-        if (!orphan.lastSeenAt && item.type !== 'BLOG') {
+        // Irrelevant for the QUIZ-via-submission path above: the submission
+        // is the evidence, not elapsed watch time.
+        if (
+          !quizSubmissionEndTime &&
+          !orphan.lastSeenAt &&
+          item.type !== 'BLOG'
+        ) {
           rejectedIds.push(orphan._id);
           summary.skipped++;
           continue;
@@ -3153,9 +3184,17 @@ class ProgressService extends BaseService {
           continue;
         }
 
-        const endTime = new Date(orphan.lastSeenAt ?? orphan.startTime);
+        const endTime =
+          quizSubmissionEndTime ??
+          new Date(orphan.lastSeenAt ?? orphan.startTime);
 
-        if (!this.isValidWatchTime({...orphan, endTime}, item)) {
+        // isValidWatchTime judges elapsed duration, which doesn't apply to
+        // the QUIZ-via-submission path -- the submission is what proves
+        // completion there, not time spent.
+        if (
+          !quizSubmissionEndTime &&
+          !this.isValidWatchTime({...orphan, endTime}, item)
+        ) {
           rejectedIds.push(orphan._id);
           summary.rejected++;
           continue;
@@ -3781,6 +3820,12 @@ class ProgressService extends BaseService {
     cohortId?: string,
     quizModuleId?: string,
     quizSectionId?: string,
+    attemptsExhausted?: boolean,
+    // Old-vibe only -- v3 shares this exact method via the same submit
+    // endpoint. Gates both the exhausted-attempt-advances behavior below and
+    // the enrollment-percent recalculation further down so v3's behavior is
+    // unchanged unless it explicitly opts in too.
+    isOldVibeClient?: boolean,
   ) {
     return this._withTransaction(async session => {
       // Fetch progress and course version in parallel
@@ -3795,7 +3840,17 @@ class ProgressService extends BaseService {
 
     // const courseVersion = await this.courseRepo.readVersion(courseVersionId);
 
-      if (isPassed) {
+      // A failed attempt normally sends the student back to rewatch the
+      // previous video before retaking the quiz. If this was the student's
+      // last available attempt, there's no retake to rewatch for -- sending
+      // the pointer backward would be a dead end (the frontend has nowhere
+      // useful to send them either). Treat it like a pass instead: advance
+      // past the quiz and mark it completed, the same as any other
+      // exhausted/resolved item. Old-vibe only (see isOldVibeClient above) --
+      // v3 keeps its original isPassed-only behavior unless it opts in too.
+      const shouldAdvance = isPassed || (!!isOldVibeClient && !!attemptsExhausted);
+
+      if (shouldAdvance) {
         // Prefer the quiz's actual module/section over the cursor's current
         // position — the cursor can be stale if it drifted ahead via optimistic
         // UI, which would make getNextItemInSequence check "is this the last
@@ -3877,8 +3932,11 @@ class ProgressService extends BaseService {
     }
     // if we refresh the quiz page after passing then the student will land on next item
     //  and as the stop item is not called for that quiz endtime will never be created
-    // Only mark quiz as completed (set endTime) if it was actually passed
-    if (isPassed) {
+    // Mark quiz as completed (set endTime) if it was passed, or if attempts
+    // are exhausted (shouldAdvance) -- leaving it uncompleted would make
+    // verifyProgress block the next item's immediate-predecessor check even
+    // though the student has correctly been moved past this quiz above.
+    if (shouldAdvance) {
       let resolvedWatchItemId = watchItemId;
 
       if (!resolvedWatchItemId) {
@@ -3929,6 +3987,28 @@ class ProgressService extends BaseService {
             resolvedWatchItemId,
             session,
           );
+          // Unlike VIDEO/BLOG items (completed via stopItem, which already
+          // recomputes this as its own last step), a quiz completes here --
+          // without this call, enrollment.percentCompleted/completedItemsCount
+          // never account for the quiz, undercounting by one for every quiz
+          // that isn't immediately followed by another item's stopItem call
+          // (most visibly: the course's very last item being a quiz leaves
+          // the dashboard permanently short by exactly that one item).
+          // Old-vibe only (see isOldVibeClient above) -- this pre-existing
+          // undercount also affects v3, but fixing it there is a separate,
+          // deliberate decision v3 hasn't opted into yet.
+          if (isOldVibeClient) {
+            await this.updateEnrollmentProgressPercent(
+              userId.toString(),
+              courseId,
+              courseVersionId,
+              session,
+              false,
+              undefined,
+              undefined,
+              cohortId,
+            );
+          }
         }
       }
     }); // close transaction
