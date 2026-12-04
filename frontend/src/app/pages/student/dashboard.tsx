@@ -182,13 +182,17 @@ function DashboardContent() {
   const { data: statsData, isLoading: statsLoading } = useUserEnrollmentStats(!!token);
 
 
-   // Calculate distinct lists for tabs
+   // Calculate distinct lists for tabs. >= / < rather than === / !== --
+   // percentCompleted can drift above 100 (a pre-existing data issue tracked
+   // separately), and CourseCard.tsx's own isCompleted check already treats
+   // >= 100 as done; strict equality here disagreed with that and stranded
+   // any enrollment that drifted past 100 in this tab with no way out.
   const activeEnrollments = useMemo(() => {
-    return enrollments.filter(enrollment => (enrollment.percentCompleted ?? 0) !== 100);
+    return enrollments.filter(enrollment => (enrollment.percentCompleted ?? 0) < 100);
   }, [enrollments]);
 
   const completedEnrollments = useMemo(() => {
-    return enrollments.filter(enrollment => (enrollment.percentCompleted ?? 0) === 100);
+    return enrollments.filter(enrollment => (enrollment.percentCompleted ?? 0) >= 100);
   }, [enrollments]);
 
   // Fully preload the last-visited course (tracked client-side — see
