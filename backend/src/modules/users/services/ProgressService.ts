@@ -3158,7 +3158,11 @@ class ProgressService extends BaseService {
         // for BLOG, matching what the live path already accepts unconditionally.
         // Irrelevant for the QUIZ-via-submission path above: the submission
         // is the evidence, not elapsed watch time.
-        if (!quizSubmissionEndTime && !orphan.lastSeenAt && item.type !== 'BLOG') {
+        if (
+          !quizSubmissionEndTime &&
+          !orphan.lastSeenAt &&
+          item.type !== 'BLOG'
+        ) {
           rejectedIds.push(orphan._id);
           summary.skipped++;
           continue;
