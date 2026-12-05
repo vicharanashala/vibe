@@ -125,14 +125,16 @@ class GoogleSignUpBody {
 
   @JSONSchema({
     title: 'First Name',
-    description: "User's first name (alphabetic characters only)",
+    description:
+      "User's first name (alphabetic characters only). Google's OAuth profile doesn't always carry a given name -- an empty string is accepted here so deriveUserNames() can fall back to the email local-part or a generic default instead of this validator rejecting the signup outright.",
     example: 'John',
     type: 'string',
   })
-  @Matches(/^[A-Za-z ]+$/, {
+  @Matches(/^[A-Za-z ]*$/, {
     message: 'name can only contain alphabetic characters and spaces',
   })
-  firstName: string;
+  @IsOptional()
+  firstName?: string;
 
   @JSONSchema({
     title: 'Last Name',
@@ -140,7 +142,7 @@ class GoogleSignUpBody {
     example: 'Smith',
     type: 'string',
   })
-  @Matches(/^[A-Za-z ]+$/, {
+  @Matches(/^[A-Za-z ]*$/, {
     message: 'name can only contain alphabetic characters and spaces',
   })
   @IsOptional()
