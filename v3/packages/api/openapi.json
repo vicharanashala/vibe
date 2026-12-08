@@ -5297,6 +5297,10 @@
       "type": "boolean",
       "description": "Study-mode setting: true allows, false disallows; absent or null inherits from the level above."
      },
+     "strictModeEnabled": {
+      "type": "boolean",
+      "description": "Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above."
+     },
      "isLocked": {
       "type": "boolean",
       "description": "Lock setting: true locks, false keeps open; absent or null inherits from the level above."
@@ -5337,6 +5341,10 @@
       "type": "boolean",
       "description": "Study-mode setting: true allows, false disallows; absent or null inherits from the level above."
      },
+     "strictModeEnabled": {
+      "type": "boolean",
+      "description": "Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above."
+     },
      "isLocked": {
       "type": "boolean",
       "description": "Lock setting: true locks, false keeps open; absent or null inherits from the level above."
@@ -5372,6 +5380,10 @@
      "studyModeEnabled": {
       "type": "boolean",
       "description": "Study-mode setting: true allows, false disallows; absent or null inherits from the level above."
+     },
+     "strictModeEnabled": {
+      "type": "boolean",
+      "description": "Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above."
      },
      "isLocked": {
       "type": "boolean",
@@ -5531,6 +5543,17 @@
       "type": "boolean",
       "title": "Study mode setting",
       "description": "true allows study mode here, false disallows it (students must use strict mode), null clears the setting so it inherits from the level above (item → section → module; allowed when nothing is set).",
+      "nullable": true
+     }
+    },
+    "type": "object"
+   },
+   "StrictModeBody": {
+    "properties": {
+     "strictModeEnabled": {
+      "type": "boolean",
+      "title": "Strict mode setting",
+      "description": "true includes this in strict mode and its progress, false removes it from strict mode (excluded from strict progress), null clears the setting so it inherits from the level above (item → section → module; included when nothing is set).",
       "nullable": true
      }
     },
@@ -26747,6 +26770,85 @@
     "description": "Allows or disallows study mode for this item, overriding its section and module, or clears the setting (null) so it inherits again.<br/>\nAccessible to:\n- Instructors, managers, and teaching assistants of the course."
    }
   },
+  "/api/courses/versions/{versionId}/items/{itemId}/strict-mode": {
+   "put": {
+    "operationId": "ItemController.updateStrictMode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version"
+      }
+     },
+     {
+      "in": "path",
+      "name": "itemId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Item ID",
+       "description": "ID of the item"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StrictModeBody"
+       }
+      }
+     },
+     "description": "StrictModeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "description": "Unresolved backend $ref: #/components/schemas/ItemStrictModeResponse"
+        }
+       }
+      },
+      "description": "Item strict-mode setting updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Item not found"
+     }
+    },
+    "summary": "Set this item's strict-mode setting",
+    "tags": [
+     "Course Items"
+    ],
+    "description": "Includes or removes this item from strict mode and strict progress (overriding its section and module), or clears the setting (null) so it inherits again.<br/>\nAccessible to:\n- Instructors, managers, and teaching assistants of the course."
+   }
+  },
   "/api/courses/versions/{versionId}/items/{itemId}/lock": {
    "put": {
     "operationId": "ItemController.updateLock",
@@ -27376,6 +27478,83 @@
     "description": "Allows or disallows study mode for every section and item in the module that has no setting of its own, or clears the setting (null) so the module is open to study mode again.<br/>\nAccessible to:\n- Instructors or managers of the course."
    }
   },
+  "/api/courses/versions/{versionId}/modules/{moduleId}/strict-mode": {
+   "put": {
+    "operationId": "ModuleController.updateStrictMode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version containing the module"
+      }
+     },
+     {
+      "in": "path",
+      "name": "moduleId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Module ID",
+       "description": "ID of the module to be updated"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StrictModeBody"
+       }
+      }
+     },
+     "description": "StrictModeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModuleDataResponse"
+        }
+       }
+      },
+      "description": "Module strict-mode setting updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModuleNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Module not found"
+     }
+    },
+    "summary": "Set this module's strict-mode setting",
+    "tags": [
+     "Course Modules"
+    ],
+    "description": "Includes or removes every section and item in the module from strict mode and strict progress (unless overridden below), or clears the setting (null) so it inherits default strict-mode inclusion.<br/>\nAccessible to:\n- Instructors or managers of the course."
+   }
+  },
   "/api/courses/versions/{versionId}/modules/{moduleId}/lock": {
    "put": {
     "operationId": "ModuleController.updateLock",
@@ -27773,6 +27952,97 @@
      "Course Sections"
     ],
     "description": "Allows or disallows study mode for every item in the section that has no setting of its own (overriding the module), or clears the setting (null) so the section inherits from its module again.<br/>\nAccessible to:\n- Instructors or managers of the course."
+   }
+  },
+  "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/strict-mode": {
+   "put": {
+    "operationId": "SectionController.updateStrictMode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version containing the module"
+      }
+     },
+     {
+      "in": "path",
+      "name": "moduleId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Module ID",
+       "description": "ID of the module containing the section"
+      }
+     },
+     {
+      "in": "path",
+      "name": "sectionId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Section ID",
+       "description": "ID of the section"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StrictModeBody"
+       }
+      }
+     },
+     "description": "StrictModeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SectionDataResponse"
+        }
+       }
+      },
+      "description": "Section strict-mode setting updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SectionNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Section not found"
+     }
+    },
+    "summary": "Set this section's strict-mode setting",
+    "tags": [
+     "Course Sections"
+    ],
+    "description": "Includes or removes every item in the section from strict mode and strict progress (overriding the module), or clears the setting (null) so the section inherits from its module again.<br/>\nAccessible to:\n- Instructors or managers of the course."
    }
   },
   "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/lock": {
@@ -37941,7 +38211,7 @@
      "description": "Localhost for API server"
     },
     "port": {
-     "default": "4007",
+     "default": "4001",
      "description": "Port for the API server"
     }
    }

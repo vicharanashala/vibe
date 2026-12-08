@@ -2868,6 +2868,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/versions/{versionId}/items/{itemId}/strict-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this item's strict-mode setting
+         * @description Includes or removes this item from strict mode and strict progress (overriding its section and module), or clears the setting (null) so it inherits again.<br/>
+         *     Accessible to:
+         *     - Instructors, managers, and teaching assistants of the course.
+         */
+        put: operations["ItemController.updateStrictMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/versions/{versionId}/items/{itemId}/lock": {
         parameters: {
             query?: never;
@@ -3028,6 +3050,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/versions/{versionId}/modules/{moduleId}/strict-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this module's strict-mode setting
+         * @description Includes or removes every section and item in the module from strict mode and strict progress (unless overridden below), or clears the setting (null) so it inherits default strict-mode inclusion.<br/>
+         *     Accessible to:
+         *     - Instructors or managers of the course.
+         */
+        put: operations["ModuleController.updateStrictMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/versions/{versionId}/modules/{moduleId}/lock": {
         parameters: {
             query?: never;
@@ -3131,6 +3175,28 @@ export interface paths {
          *     - Instructors or managers of the course.
          */
         put: operations["SectionController.updateStudyMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/strict-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this section's strict-mode setting
+         * @description Includes or removes every item in the section from strict mode and strict progress (overriding the module), or clears the setting (null) so the section inherits from its module again.<br/>
+         *     Accessible to:
+         *     - Instructors or managers of the course.
+         */
+        put: operations["SectionController.updateStrictMode"];
         post?: never;
         delete?: never;
         options?: never;
@@ -9303,6 +9369,8 @@ export interface components {
             isOptional?: boolean;
             /** @description Study-mode setting: true allows, false disallows; absent or null inherits from the level above. */
             studyModeEnabled?: boolean;
+            /** @description Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above. */
+            strictModeEnabled?: boolean;
             /** @description Lock setting: true locks, false keeps open; absent or null inherits from the level above. */
             isLocked?: boolean;
             /** @description Type-specific payload (video URL and offsets, blog content, quiz settings, ...). For QUIZ items questionBankRefs is lifted out into the sibling field below. */
@@ -9316,6 +9384,8 @@ export interface components {
             isHidden?: boolean;
             /** @description Study-mode setting: true allows, false disallows; absent or null inherits from the level above. */
             studyModeEnabled?: boolean;
+            /** @description Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above. */
+            strictModeEnabled?: boolean;
             /** @description Lock setting: true locks, false keeps open; absent or null inherits from the level above. */
             isLocked?: boolean;
             items: components["schemas"]["BundleItem"][];
@@ -9327,6 +9397,8 @@ export interface components {
             isHidden?: boolean;
             /** @description Study-mode setting: true allows, false disallows; absent or null inherits from the level above. */
             studyModeEnabled?: boolean;
+            /** @description Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above. */
+            strictModeEnabled?: boolean;
             /** @description Lock setting: true locks, false keeps open; absent or null inherits from the level above. */
             isLocked?: boolean;
             sections: components["schemas"]["BundleSection"][];
@@ -9380,6 +9452,13 @@ export interface components {
              * @description true allows study mode here, false disallows it (students must use strict mode), null clears the setting so it inherits from the level above (item → section → module; allowed when nothing is set).
              */
             studyModeEnabled?: boolean | null;
+        };
+        StrictModeBody: {
+            /**
+             * Strict mode setting
+             * @description true includes this in strict mode and its progress, false removes it from strict mode (excluded from strict progress), null clears the setting so it inherits from the level above (item → section → module; included when nothing is set).
+             */
+            strictModeEnabled?: boolean | null;
         };
         ContentLockBody: {
             /**
@@ -19938,6 +20017,54 @@ export interface operations {
             };
         };
     };
+    "ItemController.updateStrictMode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        /** @description StrictModeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StrictModeBody"];
+            };
+        };
+        responses: {
+            /** @description Item strict-mode setting updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemNotFoundErrorResponse"];
+                };
+            };
+        };
+    };
     "ItemController.updateLock": {
         parameters: {
             query?: never;
@@ -20307,6 +20434,52 @@ export interface operations {
             };
         };
     };
+    "ModuleController.updateStrictMode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                moduleId: string;
+            };
+            cookie?: never;
+        };
+        /** @description StrictModeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StrictModeBody"];
+            };
+        };
+        responses: {
+            /** @description Module strict-mode setting updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleDataResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Module not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleNotFoundErrorResponse"];
+                };
+            };
+        };
+    };
     "ModuleController.updateLock": {
         parameters: {
             query?: never;
@@ -20510,6 +20683,53 @@ export interface operations {
         };
         responses: {
             /** @description Section study-mode setting updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionDataResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Section not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionNotFoundErrorResponse"];
+                };
+            };
+        };
+    };
+    "SectionController.updateStrictMode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                moduleId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        /** @description StrictModeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StrictModeBody"];
+            };
+        };
+        responses: {
+            /** @description Section strict-mode setting updated successfully */
             200: {
                 headers: {
                     [name: string]: unknown;

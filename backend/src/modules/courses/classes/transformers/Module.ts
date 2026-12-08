@@ -46,6 +46,10 @@ class Module implements IModule {
   @Expose()
   studyModeEnabled?: boolean | null;
 
+  // Absent/null means "inherit" (included in strict mode) — see resolveStrictMode.
+  @Expose()
+  strictModeEnabled?: boolean | null;
+
   // Absent/null means "inherit" (open) — see resolveContentLock.
   @Expose()
   isLocked?: boolean | null;

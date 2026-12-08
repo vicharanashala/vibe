@@ -275,6 +275,47 @@ export function useSetStudyMode() {
   });
 }
 
+// ---- Strict mode ----
+
+export type StrictModeTarget = StudyModeTarget;
+
+export function useSetStrictMode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ target, value }: { target: StrictModeTarget; value: boolean | null }) => {
+      const body = { strictModeEnabled: value };
+      if (target.level === 'module')
+        return unwrap(
+          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/strict-mode', {
+            params: { path: { versionId: target.versionId, moduleId: target.moduleId } },
+            body,
+          }),
+        );
+      if (target.level === 'section')
+        return unwrap(
+          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/strict-mode', {
+            params: { path: { versionId: target.versionId, moduleId: target.moduleId, sectionId: target.sectionId } },
+            body,
+          }),
+        );
+      return unwrap(
+        await api.PUT('/api/courses/versions/{versionId}/items/{itemId}/strict-mode', {
+          params: { path: { versionId: target.versionId, itemId: target.itemId } },
+          body,
+        }),
+      );
+    },
+    onSuccess: (_data, { target }) => {
+      if (target.level === 'item')
+        void queryClient.invalidateQueries({
+          queryKey: courseKeys.sectionItems(target.versionId, target.moduleId, target.sectionId),
+        });
+      // Removing or restoring strict-mode items changes version totalItems.
+      invalidateVersion(queryClient, target.versionId);
+    },
+  });
+}
+
 // ---- Modules ----
 
 export function useCreateModule() {
