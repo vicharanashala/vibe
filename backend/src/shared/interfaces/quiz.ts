@@ -34,6 +34,7 @@ interface IQuestion {
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
   hint?: string;
+  explanation_text?: string;
   timeLimitSeconds: number;
   points?: number;
   priority: Priority;

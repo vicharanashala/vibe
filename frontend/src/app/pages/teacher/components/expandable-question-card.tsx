@@ -43,6 +43,7 @@ interface QuestionFormData {
       type: 'number' | 'string' | '';
     }>;
     hint?: string;
+    explanation_text?: string;
     timeLimitSeconds: number;
     points: number;
     priority: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -122,6 +123,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           isParameterized: question.isParameterized || false,
           parameters: question.parameters || [],
           hint: question.hint || '',
+          explanation_text: question.explanation_text || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
           points: question.points || 1,
           priority: toPriority((question as any).priority)
@@ -176,6 +178,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           isParameterized: question.isParameterized || false,
           parameters: question.parameters || [],
           hint: question.hint || '',
+          explanation_text: question.explanation_text || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
           points: question.points || 1,
           priority: toPriority((question as any).priority)
@@ -209,6 +212,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           isParameterized: details.isParameterized || false,
           parameters: details.parameters || [],
           hint: details.hint || '',
+          explanation_text: details.explanation_text || '',
           timeLimitSeconds: details.timeLimitSeconds || 60,
           points: details.points || 1,
           priority: toPriority((details as any).priority)
@@ -264,6 +268,13 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
         return;
       }
 
+      const trimmedExplanation = editForm.question.explanation_text?.trim();
+      const explanationPayload = trimmedExplanation
+        ? { explanation_text: trimmedExplanation }
+        : (question as any)?.explanation_text !== undefined
+          ? { explanation_text: '' }
+          : {};
+
       await updateQuestion.mutateAsync({
         params: { path: { questionId } },
         body: {
@@ -273,6 +284,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             isParameterized: editForm.question.isParameterized,
             parameters: editForm.question.parameters,
             hint: editForm.question.hint,
+            ...explanationPayload,
             timeLimitSeconds: editForm.question.timeLimitSeconds,
             points: editForm.question.points,
             priority: editForm.question.priority
@@ -557,6 +569,24 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             onChange={(e) => setEditForm({
               ...editForm,
               question: { ...editForm.question, hint: e.target.value }
+            })}
+            className="mt-1"
+            rows={2}
+          />
+        </div>
+
+        {/* Static explanation field */}
+        <div>
+          <Label htmlFor={`explanation-${questionId}`} className="text-sm font-medium">
+            Explanation for Incorrect Answers (Optional)
+          </Label>
+          <Textarea
+            id={`explanation-${questionId}`}
+            placeholder="Explain why an incorrect answer is wrong (shown after submission if enabled)..."
+            value={editForm.question.explanation_text || ''}
+            onChange={(e) => setEditForm({
+              ...editForm,
+              question: { ...editForm.question, explanation_text: e.target.value }
             })}
             className="mt-1"
             rows={2}
@@ -933,6 +963,13 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           <div>
             <h4 className="font-medium text-sm mb-2">Hint:</h4>
             <p className="text-sm text-muted-foreground italic">{question.hint}</p>
+          </div>
+        )}
+
+        {question.explanation_text && question.explanation_text.trim() && (
+          <div>
+            <h4 className="font-medium text-sm mb-2">Explanation (Incorrect Answers):</h4>
+            <p className="text-sm text-muted-foreground whitespace-pre-wrap">{question.explanation_text}</p>
           </div>
         )}
 

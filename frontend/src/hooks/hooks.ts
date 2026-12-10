@@ -112,6 +112,7 @@ export interface QuestionBody {
       type: 'number' | 'string';
     }>;
     hint?: string;
+    explanation_text?: string;
     timeLimitSeconds: number;
     points?: number;
     priority: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -134,6 +135,7 @@ export interface QuestionResponse {
     type: 'number' | 'string';
   }>;
   hint?: string;
+  explanation_text?: string;
   timeLimitSeconds: number;
   points: number;
   skipCount?: number;
@@ -262,6 +264,7 @@ export interface RegradeSubmissionBody {
     status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
     score: number;
     answerFeedback?: string;
+    explanation_text?: string;
   }>;
   gradingStatus: 'PENDING' | 'PASSED' | 'FAILED';
 }
@@ -319,6 +322,7 @@ export interface SubmitAttemptResponse {
     status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
     score: number;
     answerFeedback?: string;
+    explanation_text?: string;
   }>;
   gradingStatus: 'PENDING' | 'PASSED' | 'FAILED' | any;
   gradedAt?: Date;
@@ -365,6 +369,7 @@ interface IGradingResult {
     status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
     score: number;
     answerFeedback?: string;
+    explanation_text?: string;
   }>;
   gradingStatus: 'PENDING' | 'PASSED' | 'FAILED' | any;
   gradedAt?: Date;

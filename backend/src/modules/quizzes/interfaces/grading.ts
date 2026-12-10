@@ -127,6 +127,7 @@ interface IQuestionAnswerFeedback {
   status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
   score: number;
   answerFeedback?: string; // Optional feedback for the answer
+  explanation_text?: string; // Optional static explanation for incorrect answers
 }
 interface IUserInfo {
   _id: string;
