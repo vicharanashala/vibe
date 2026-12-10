@@ -161,6 +161,15 @@ class Question implements Partial<IQuestion> {
   })
   hint?: string;
 
+  @IsOptional()
+  @IsString()
+  @JSONSchema({
+    description: 'Static explanatory feedback shown for incorrect answers',
+    type: 'string',
+    example: 'Adding two even numbers always results in an even number.',
+  })
+  explanation_text?: string;
+
   @IsNotEmpty()
   @IsNumber()
   @JSONSchema({

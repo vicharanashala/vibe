@@ -41,22 +41,28 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
   status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
   score: number;
   answerFeedback?: string; // Optional feedback for the answer
+  explanation_text?: string; // Optional static explanation for incorrect answers
 
   constructor({
     questionId,
     status,
     score,
     answerFeedback,
+    explanation_text,
   }: {
     questionId: string | ObjectId;
     status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
     score: number;
     answerFeedback?: string;
+    explanation_text?: string;
   }) {
     this.questionId = questionId;
     this.status = status;
     this.score = score;
     this.answerFeedback = answerFeedback;
+    if (explanation_text !== undefined) {
+      this.explanation_text = explanation_text;
+    }
   }
 }
 

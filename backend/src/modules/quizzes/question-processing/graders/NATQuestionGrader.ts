@@ -4,6 +4,7 @@ import {
   INATAnswer,
   IQuestionAnswerFeedback,
 } from '#quizzes/interfaces/grading.js';
+import {resolveIncorrectExplanation} from '#quizzes/utils/index.js';
 import {IGrader} from './interfaces/IGrader.js';
 import {evaluate} from 'mathjs';
 
@@ -31,7 +32,7 @@ class NATQuestionGrader implements IGrader {
     const isCorrect =
       roundedAnswer >= lowerBound && roundedAnswer <= upperBound;
 
-    return {
+    const feedback: IQuestionAnswerFeedback = {
       questionId: this.question._id!,
       status: isCorrect ? 'CORRECT' : 'INCORRECT',
       score: isCorrect ? this.question.points : 0,
@@ -39,6 +40,15 @@ class NATQuestionGrader implements IGrader {
         ? 'Correct answer.'
         : `Incorrect. Expected a value between ${this.round(expectedValue, this.question.decimalPrecision) - this.question.lowerLimit} and ${this.round(expectedValue, this.question.decimalPrecision) + this.question.upperLimit}.`,
     };
+
+    if (!isCorrect) {
+      const explanationText = resolveIncorrectExplanation(this.question);
+      if (explanationText) {
+        feedback.explanation_text = explanationText;
+      }
+    }
+
+    return feedback;
   }
 
   private computeExpectedValue(

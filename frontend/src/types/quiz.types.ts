@@ -163,6 +163,7 @@ export interface IQuestionAnswerFeedback {
   status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
   score: number;
   answerFeedback?: string;
+  explanation_text?: string;
 }
 
 export interface SubmitQuizResponse {
