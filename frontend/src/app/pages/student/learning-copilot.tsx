@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/store/auth-store";
+import { LearningFeedbackPanel } from "@/components/learning-copilot/LearningFeedbackPanel";
+import { LearningProgressSnapshot } from "@/components/learning-copilot/LearningProgressSnapshot";
 
 type Topic = {
   name: string;
@@ -390,6 +392,9 @@ export default function LearningCopilot() {
           </Button>
         </div>
       </section>
+
+      <LearningProgressSnapshot />
+      <LearningFeedbackPanel />
 
       <div className="flex items-center justify-center gap-2 pb-2 text-center text-xs text-muted-foreground">
         <Sparkles className="h-3.5 w-3.5 text-primary" />
