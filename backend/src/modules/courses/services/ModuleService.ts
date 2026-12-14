@@ -22,12 +22,12 @@ import {
   ICourseRepository,
   IItemRepository,
 } from '#root/shared/database/interfaces/index.js';
-import { EnrollmentRepository } from '#root/shared/index.js';
-import { ObjectId } from 'mongodb';
-import { SETTING_TYPES } from '#root/modules/setting/types.js';
-import { CourseSettingService } from '#root/modules/setting/index.js';
-import { USERS_TYPES } from '#root/modules/users/types.js';
-import { ProgressService } from '#root/modules/users/services/ProgressService.js';
+import {EnrollmentRepository} from '#root/shared/index.js';
+import {ObjectId} from 'mongodb';
+import {SETTING_TYPES} from '#root/modules/setting/types.js';
+import {CourseSettingService} from '#root/modules/setting/index.js';
+import {USERS_TYPES} from '#root/modules/users/types.js';
+import {ProgressService} from '#root/modules/users/services/ProgressService.js';
 
 @injectable()
 export class ModuleService extends BaseService {
@@ -282,7 +282,7 @@ export class ModuleService extends BaseService {
 
       await this.courseRepo.updateVersion(versionId, version, session);
 
-      const { totalItems, itemCounts } =
+      const {totalItems, itemCounts} =
         await this.itemRepo.calculateItemCountsForVersion(versionId, session);
       version.totalItems = totalItems;
       version.itemCounts = itemCounts;
