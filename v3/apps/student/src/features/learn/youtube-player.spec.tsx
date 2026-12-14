@@ -12,6 +12,7 @@ import {
   OFFLINE_MESSAGE,
   PLAYER_VARS,
   qualityOptions,
+  resetSessionPreferences,
   SLOW_LOAD_MESSAGE,
   YouTubePlayer,
   youTubeErrorMessage,
@@ -67,6 +68,7 @@ function installFakeYouTube() {
 
 afterEach(() => {
   delete window.YT;
+  resetSessionPreferences();
 });
 
 describe('clampSeek', () => {
@@ -504,5 +506,78 @@ describe('YouTubePlayer', () => {
       else delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
       vi.useRealTimers();
     }
+  });
+
+  it('portals speed and quality menus inside the fullscreen player so they remain visible above the bar', async () => {
+    const originalFs = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    let fsElement: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fsElement,
+    });
+
+    try {
+      const yt = installFakeYouTube();
+      const user = userEvent.setup();
+      render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+      await yt.ready();
+      const player = screen.getByLabelText('Video player');
+
+      fsElement = player;
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Playback speed' }));
+      const speedOption = await screen.findByRole('menuitemradio', { name: '1.5×' });
+      expect(player.contains(speedOption)).toBe(true);
+      await user.keyboard('{Escape}');
+
+      await user.click(screen.getByRole('button', { name: 'Video quality' }));
+      const qualityOption = await screen.findByRole('menuitemradio', { name: '720p' });
+      expect(player.contains(qualityOption)).toBe(true);
+    } finally {
+      if (originalFs) Object.defineProperty(document, 'fullscreenElement', originalFs);
+      else delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+    }
+  });
+
+  it('keeps chosen speed and quality across subsequent videos in the session', async () => {
+    const yt1 = installFakeYouTube();
+    const user = userEvent.setup();
+    const { rerender, unmount } = render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt1.ready();
+
+    await user.click(screen.getByRole('button', { name: 'Playback speed' }));
+    const speedOption = await screen.findByRole('menuitemradio', { name: '1.5×' });
+    speedOption.focus();
+    await user.keyboard('{Enter}');
+
+    await user.click(screen.getByRole('button', { name: 'Video quality' }));
+    const qualityOption = await screen.findByRole('menuitemradio', { name: '720p' });
+    qualityOption.focus();
+    await user.keyboard('{Enter}');
+
+    // Switching videoId on the same mounted player keeps speed & quality.
+    const yt2 = installFakeYouTube();
+    rerender(<YouTubePlayer videoId="M7lc1UVf-VE" start={0} end={200} allowSeekForward />);
+    await yt2.ready();
+    expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1.5×');
+    expect(screen.getByRole('button', { name: 'Video quality' })).toHaveTextContent('720p');
+    expect(yt2.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt2.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
+    await yt2.playing();
+    expect(yt2.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt2.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
+
+    // Remounting for the next lesson in the same session also restores speed & quality.
+    unmount();
+    const yt3 = installFakeYouTube();
+    render(<YouTubePlayer videoId="dQw4w9WgXcQ" start={0} end={180} allowSeekForward />);
+    await yt3.ready();
+    expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1.5×');
+    expect(screen.getByRole('button', { name: 'Video quality' })).toHaveTextContent('720p');
+    expect(yt3.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt3.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
   });
 });

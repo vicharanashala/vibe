@@ -191,6 +191,16 @@ export interface CaptionCue {
 
 const captionCache = new Map<string, CaptionCue[]>();
 
+/** In-memory playback preferences for this page session (cleared on page refresh). */
+let sessionRate = 1;
+let sessionQuality = 'auto';
+
+/** Resets in-memory playback preferences to defaults (used by tests). */
+export function resetSessionPreferences() {
+  sessionRate = 1;
+  sessionQuality = 'auto';
+}
+
 /** Returns up to two active caption lines for `time` (seconds). */
 export function activeCaptions(cues: readonly CaptionCue[], time: number): string[] {
   const active = cues.filter((cue) => time >= cue.start && time < cue.end);
@@ -252,8 +262,12 @@ export function YouTubePlayer({
   const [current, setCurrent] = useState(start);
   const [furthest, setFurthest] = useState(start);
   const [clipEnd, setClipEnd] = useState(end > start ? end : start);
-  const [rate, setRate] = useState(1);
-  const [quality, setQuality] = useState('auto');
+  const [rate, setRate] = useState(() => sessionRate);
+  const [quality, setQuality] = useState(() => sessionQuality);
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const qualityRef = useRef(quality);
+  qualityRef.current = quality;
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -348,7 +362,6 @@ export function YouTubePlayer({
     setProblem(null);
     setLoadingSlowly(false);
     setReveal(false);
-    setQuality('auto');
     setAvailableQualities([]);
     setControlsActive(true);
     clearHideTimer();
@@ -358,6 +371,10 @@ export function YouTubePlayer({
       if (cancelled || !hostRef.current) return;
       const mount = document.createElement('div');
       hostRef.current.replaceChildren(mount);
+      const applyPreferences = () => {
+        if (rateRef.current !== 1) player?.setPlaybackRate(rateRef.current);
+        if (qualityRef.current !== 'auto') player?.setPlaybackQuality?.(qualityRef.current);
+      };
       player = new YT.Player(mount, {
         videoId,
         // Whole seconds: YouTube's start and end take integers.
@@ -367,6 +384,7 @@ export function YouTubePlayer({
             setReady(true);
             const duration = player?.getDuration?.() ?? 0;
             setClipEnd(end > start ? end : Math.max(duration, start));
+            applyPreferences();
             if (playWhenReady.current) {
               playWhenReady.current = false;
               startPlayback.current();
@@ -383,6 +401,7 @@ export function YouTubePlayer({
               setProblem(null);
               setLoadingSlowly(false);
               setReveal(false);
+              applyPreferences();
               setAvailableQualities(player?.getAvailableQualityLevels?.() ?? []);
               // YouTube may switch captions on by itself when playback starts. Also keep
               // native captions off once custom overlay cues are loaded so they don't double up.
@@ -537,11 +556,15 @@ export function YouTubePlayer({
   };
 
   const changeRate = (value: number) => {
+    sessionRate = value;
+    rateRef.current = value;
     playerRef.current?.setPlaybackRate(value);
     setRate(value);
   };
 
   const changeQuality = (value: string) => {
+    sessionQuality = value;
+    qualityRef.current = value;
     playerRef.current?.setPlaybackQuality?.(value);
     setQuality(value);
   };
@@ -769,7 +792,7 @@ export function YouTubePlayer({
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="tabular-nums" aria-label="Playback speed" disabled={!ready} />}>
               {rate}×
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-28">
+            <DropdownMenuContent align="end" side={fullscreen ? 'top' : 'bottom'} container={fullscreen ? frameRef : undefined} className="w-28">
               <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => changeRate(Number(v))}>
                 {SPEEDS.map((s) => (
                   <DropdownMenuRadioItem key={s} value={String(s)} closeOnClick>
@@ -783,7 +806,7 @@ export function YouTubePlayer({
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="tabular-nums" aria-label="Video quality" disabled={!ready} />}>
               {qualities.find((q) => q.value === quality)?.label ?? 'Auto'}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-28">
+            <DropdownMenuContent align="end" side={fullscreen ? 'top' : 'bottom'} container={fullscreen ? frameRef : undefined} className="w-28">
               <DropdownMenuRadioGroup value={quality} onValueChange={changeQuality}>
                 {qualities.map((q) => (
                   <DropdownMenuRadioItem key={q.value} value={q.value} closeOnClick>
