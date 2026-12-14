@@ -55,6 +55,7 @@ function installFakeYouTube() {
     },
     playing: () => act(() => events.onStateChange?.({ data: 1 })),
     pausedEvent: () => act(() => events.onStateChange?.({ data: 2 })),
+    endedEvent: () => act(() => events.onStateChange?.({ data: 0 })),
     buffering: () => act(() => events.onStateChange?.({ data: 3 })),
     created: () => (window.YT!.Player as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
     error: (code: number) => act(() => events.onError?.({ data: code })),
@@ -341,5 +342,39 @@ describe('YouTubePlayer', () => {
     expect(host.style.top).toBe(`-${CROP_PX}px`);
     expect(host.style.bottom).toBe(`-${CROP_PX}px`);
     expect(host.parentElement).toHaveClass('overflow-hidden');
+  });
+
+  it('shows the thumbnail only before first play, on end, or on error — leaving the paused frame visible', async () => {
+    const yt = installFakeYouTube();
+    const { container } = render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt.ready();
+
+    const thumbnail = () => container.querySelector('img[src*="i.ytimg.com"]');
+    expect(thumbnail()).toBeInTheDocument();
+
+    // Playing hides the overlay and thumbnail.
+    await yt.playing();
+    expect(thumbnail()).not.toBeInTheDocument();
+
+    // Pausing mid-video keeps the play button and shield, without covering the paused frame with the thumbnail.
+    await yt.pausedEvent();
+    expect(thumbnail()).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2);
+
+    // Clicking the paused video area resumes playback via the shield.
+    fireEvent.click(screen.getByTestId('player-shield'));
+    expect(yt.player.playVideo).toHaveBeenCalledTimes(1);
+
+    // Reaching the end restores the thumbnail to cover YouTube's end screen.
+    await yt.playing();
+    await yt.endedEvent();
+    expect(thumbnail()).toBeInTheDocument();
+
+    // Replaying hides the thumbnail again; an error restores it.
+    await yt.playing();
+    expect(thumbnail()).not.toBeInTheDocument();
+    await yt.pausedEvent();
+    await yt.error(5);
+    expect(thumbnail()).toBeInTheDocument();
   });
 });

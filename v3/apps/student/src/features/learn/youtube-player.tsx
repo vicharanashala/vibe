@@ -223,6 +223,8 @@ export function YouTubePlayer({
 
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
+  const [ended, setEnded] = useState(false);
   const [current, setCurrent] = useState(start);
   const [furthest, setFurthest] = useState(start);
   const [clipEnd, setClipEnd] = useState(end > start ? end : start);
@@ -277,6 +279,8 @@ export function YouTubePlayer({
     furthestRef.current = start;
     setReady(false);
     setPlaying(false);
+    setHasPlayed(false);
+    setEnded(false);
     setCurrent(start);
     setFurthest(start);
     setProblem(null);
@@ -310,6 +314,8 @@ export function YouTubePlayer({
             const isPlaying = e.data === YT.PlayerState.PLAYING;
             if (isPlaying) {
               window.clearTimeout(startTimer.current);
+              setHasPlayed(true);
+              setEnded(false);
               setProblem(null);
               setLoadingSlowly(false);
               setReveal(false);
@@ -319,7 +325,10 @@ export function YouTubePlayer({
             }
             setPlaying(isPlaying);
             callbacks.current.onPlayingChange?.(isPlaying);
-            if (e.data === YT.PlayerState.ENDED) callbacks.current.onEnded?.();
+            if (e.data === YT.PlayerState.ENDED) {
+              setEnded(true);
+              callbacks.current.onEnded?.();
+            }
           },
           onError: (e) => {
             window.clearTimeout(startTimer.current);
@@ -442,6 +451,11 @@ export function YouTubePlayer({
   const length = Math.max(clipEnd - start, 0);
   const qualities = qualityOptions(availableQualities);
   const canSkipForward = clampSeek(current + SKIP_SECONDS, limits) > current + 0.5;
+  // Cover the embed with the static thumbnail only before first play, after the
+  // video finishes (so YouTube's end-screen recommendations don't show), or on
+  // error. When paused mid-playback, keep the real video frame visible behind
+  // the shield and cropped iframe.
+  const showThumbnail = !hasPlayed || ended || Boolean(problem);
 
   return (
     <div
@@ -472,16 +486,16 @@ export function YouTubePlayer({
           />
         )}
         {!playing && !reveal && (
-          // YouTube shows its title and links whenever the video isn't playing,
-          // so the thumbnail and our play button cover it then.
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center">
-            <img
-              src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}
-              alt=""
-              className="absolute inset-0 size-full object-cover"
-              draggable={false}
-            />
-            <div className={cn('absolute inset-0', problem ? 'bg-black/70' : 'bg-black/30')} />
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+            {showThumbnail && (
+              <img
+                src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}
+                alt=""
+                className="absolute inset-0 size-full object-cover"
+                draggable={false}
+              />
+            )}
+            <div className={cn('absolute inset-0', problem ? 'bg-black/70' : showThumbnail ? 'bg-black/30' : 'bg-black/15')} />
             {problem && (
               <p role="alert" className="relative mx-6 mb-3 max-w-md text-center text-sm text-white">
                 {problem}
@@ -494,7 +508,7 @@ export function YouTubePlayer({
             )}
             <Button
               size="icon-lg"
-              className="relative size-16 rounded-full shadow-lg"
+              className="pointer-events-auto relative size-16 rounded-full shadow-lg"
               onClick={togglePlay}
               disabled={problem ? paused : !ready || paused}
               aria-label={problem ? 'Try again' : 'Play'}
@@ -502,7 +516,7 @@ export function YouTubePlayer({
               {problem ? <RotateCwIcon className="size-7" aria-hidden /> : <PlayIcon className="size-7 fill-current" aria-hidden />}
             </Button>
             {problem && (
-              <Button variant="secondary" size="sm" className="relative mt-3" onClick={() => setReveal(true)}>
+              <Button variant="secondary" size="sm" className="pointer-events-auto relative mt-3" onClick={() => setReveal(true)}>
                 <EyeIcon aria-hidden /> Show YouTube’s message
               </Button>
             )}
