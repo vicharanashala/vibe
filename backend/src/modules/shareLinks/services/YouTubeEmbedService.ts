@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import {injectable} from 'inversify';
+import type {YouTubeCaptionCue} from '../classes/validators/ShareLinkValidators.js';
 
 export enum YouTubeEmbedFailure {
   INVALID_URL = 'INVALID_URL',
@@ -16,6 +17,63 @@ export interface YouTubeEmbedCheck {
   title?: string;
   reason?: YouTubeEmbedFailure;
   message?: string;
+}
+
+interface InnertubeCaptionTrack {
+  baseUrl?: string;
+  languageCode?: string;
+  kind?: string;
+}
+
+interface YouTubeJson3Event {
+  tStartMs?: number;
+  dDurationMs?: number;
+  segs?: Array<{utf8?: string}>;
+}
+
+const CAPTION_CACHE_TTL_MS = 15 * 60 * 1000;
+const CAPTION_EMPTY_TTL_MS = 60 * 1000;
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+function pickCaptionTrack(
+  tracks: readonly InnertubeCaptionTrack[],
+): InnertubeCaptionTrack | undefined {
+  const isEnglish = (t: InnertubeCaptionTrack) =>
+    t.languageCode === 'en' || Boolean(t.languageCode?.startsWith('en-'));
+  return (
+    tracks.find(t => t.baseUrl && t.kind !== 'asr' && isEnglish(t)) ??
+    tracks.find(t => t.baseUrl && t.kind !== 'asr') ??
+    tracks.find(t => t.baseUrl && isEnglish(t)) ??
+    tracks.find(t => Boolean(t.baseUrl))
+  );
+}
+
+/** Parses YouTube `fmt=json3` timedtext events into clean subtitle cues. */
+export function parseYouTubeJson3Captions(
+  events: readonly YouTubeJson3Event[] | undefined,
+): YouTubeCaptionCue[] {
+  if (!Array.isArray(events)) return [];
+  const cues: YouTubeCaptionCue[] = [];
+  for (const event of events) {
+    if (!Array.isArray(event.segs) || typeof event.tStartMs !== 'number') {
+      continue;
+    }
+    const text = event.segs
+      .map(seg => seg.utf8 ?? '')
+      .join('')
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/\n{2,}/g, '\n')
+      .trim();
+    if (!text) continue;
+    const startMs = Math.max(0, event.tStartMs);
+    const durationMs = Math.max(event.dDurationMs ?? 3000, 500);
+    cues.push({
+      start: Number((startMs / 1000).toFixed(3)),
+      end: Number(((startMs + durationMs) / 1000).toFixed(3)),
+      text,
+    });
+  }
+  return cues;
 }
 
 const FAILURE_MESSAGES: Record<YouTubeEmbedFailure, string> = {
@@ -54,6 +112,12 @@ const FAILURE_MESSAGES: Record<YouTubeEmbedFailure, string> = {
 export class YouTubeEmbedService {
   private static readonly OEMBED_ENDPOINT =
     'https://www.youtube.com/oembed?format=json&url=';
+  private static readonly INNERTUBE_PLAYER_ENDPOINT =
+    'https://www.youtube.com/youtubei/v1/player';
+  private readonly captionCache = new Map<
+    string,
+    {expiresAt: number; cues: YouTubeCaptionCue[]}
+  >();
 
   /**
    * Pulls the 11-character video id out of any of the URL shapes YouTube hands
@@ -141,6 +205,77 @@ export class YouTubeEmbedService {
     }
 
     return {embeddable: true, videoId, title: payload?.title};
+  }
+
+  /**
+   * Fetches and caches parsed subtitle cues for a YouTube video so the player
+   * can render captions inside the cropped viewport without exposing YouTube's
+   * bottom overlay tiles. Returns `[]` cleanly when unavailable.
+   */
+  async getCaptions(videoId: string): Promise<YouTubeCaptionCue[]> {
+    if (!VIDEO_ID_RE.test(videoId)) return [];
+
+    const now = Date.now();
+    const cached = this.captionCache.get(videoId);
+    if (cached && cached.expiresAt > now) {
+      return cached.cues;
+    }
+
+    const cues = await this.fetchCaptionsFromYouTube(videoId);
+    this.captionCache.set(videoId, {
+      cues,
+      expiresAt: now + (cues.length > 0 ? CAPTION_CACHE_TTL_MS : CAPTION_EMPTY_TTL_MS),
+    });
+    return cues;
+  }
+
+  private async fetchCaptionsFromYouTube(
+    videoId: string,
+  ): Promise<YouTubeCaptionCue[]> {
+    try {
+      const playerRes = await fetch(
+        YouTubeEmbedService.INNERTUBE_PLAYER_ENDPOINT,
+        {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({
+            context: {
+              client: {clientName: 'ANDROID', clientVersion: '20.10.38'},
+            },
+            videoId,
+          }),
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (!playerRes.ok) return [];
+
+      const playerData = (await playerRes.json()) as {
+        captions?: {
+          playerCaptionsTracklistRenderer?: {
+            captionTracks?: InnertubeCaptionTrack[];
+          };
+        };
+      };
+      const tracks =
+        playerData?.captions?.playerCaptionsTracklistRenderer?.captionTracks ??
+        [];
+      const track = pickCaptionTrack(tracks);
+      if (!track?.baseUrl) return [];
+
+      const timedTextUrl = new URL(track.baseUrl);
+      timedTextUrl.searchParams.set('fmt', 'json3');
+      const captionRes = await fetch(timedTextUrl, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!captionRes.ok) return [];
+
+      const captionData = (await captionRes.json()) as {
+        events?: YouTubeJson3Event[];
+      };
+      return parseYouTubeJson3Captions(captionData?.events);
+    } catch {
+      return [];
+    }
   }
 
   private failure(

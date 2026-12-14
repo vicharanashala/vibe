@@ -31,7 +31,9 @@ import {
   QuickShareBody,
   QuickShareResponse,
   ValidateYouTubeUrlBody,
+  YouTubeCaptionsResponse,
   YouTubeValidationResponse,
+  YouTubeVideoIdParams,
 } from '../classes/validators/ShareLinkValidators.js';
 import {
   ShareLinkActions,
@@ -80,6 +82,25 @@ export class ShareLinkController {
     return (await this.youTubeEmbedService.check(
       body.url,
     )) as YouTubeValidationResponse;
+  }
+
+  @Get('/youtube/:videoId/captions')
+  @HttpCode(200)
+  @ResponseSchema(YouTubeCaptionsResponse, {
+    description: 'Parsed subtitle cues for a YouTube video',
+    statusCode: 200,
+  })
+  @OpenAPI({
+    summary: 'Fetch captions for a YouTube video',
+    description:
+      'Returns timestamped subtitle cues so the student player can render '
+      + 'captions cleanly inside the cropped frame.',
+  })
+  async getYouTubeCaptions(
+    @Params() params: YouTubeVideoIdParams,
+  ): Promise<YouTubeCaptionsResponse> {
+    const cues = await this.youTubeEmbedService.getCaptions(params.videoId);
+    return {cues} as YouTubeCaptionsResponse;
   }
 
   @Authorized()

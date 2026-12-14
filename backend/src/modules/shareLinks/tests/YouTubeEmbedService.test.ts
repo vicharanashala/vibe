@@ -3,6 +3,7 @@
 import 'reflect-metadata';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  parseYouTubeJson3Captions,
   YouTubeEmbedFailure,
   YouTubeEmbedService,
 } from '../services/YouTubeEmbedService.js';
@@ -108,5 +109,66 @@ describe('YouTubeEmbedService.check', () => {
     const result = await service.check('https://youtu.be/dQw4w9WgXcQ');
 
     expect(result.message).toMatch(/embedding/i);
+  });
+});
+
+describe('parseYouTubeJson3Captions', () => {
+  it('extracts timed text cues and skips blank append events', () => {
+    const cues = parseYouTubeJson3Captions([
+      {tStartMs: 560, dDurationMs: 2400, segs: [{utf8: 'hello'}, {utf8: ' world'}]},
+      {tStartMs: 2000, dDurationMs: 500, segs: [{utf8: '\n'}]},
+      {tStartMs: 3000, dDurationMs: 2000, segs: [{utf8: 'second\nline'}]},
+    ]);
+
+    expect(cues).toEqual([
+      {start: 0.56, end: 2.96, text: 'hello world'},
+      {start: 3, end: 5, text: 'second\nline'},
+    ]);
+  });
+});
+
+describe('YouTubeEmbedService.getCaptions', () => {
+  it('prefers manual English track over ASR, forces json3, and caches the result', async () => {
+    const svc = new YouTubeEmbedService();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              captionTracks: [
+                {languageCode: 'en', kind: 'asr', baseUrl: 'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs&kind=asr'},
+                {languageCode: 'en', baseUrl: 'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs'},
+              ],
+            },
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          events: [{tStartMs: 1000, dDurationMs: 2500, segs: [{utf8: 'Manual caption'}]}],
+        }),
+      } as Response);
+
+    const first = await svc.getCaptions('QJNwK2uJyGs');
+    const second = await svc.getCaptions('QJNwK2uJyGs');
+
+    expect(first).toEqual([{start: 1, end: 3.5, text: 'Manual caption'}]);
+    expect(second).toEqual(first);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const secondCallUrl = String(fetchSpy.mock.calls[1][0]);
+    expect(secondCallUrl).toContain('fmt=json3');
+    expect(secondCallUrl).not.toContain('kind=asr');
+  });
+
+  it('returns an empty list for invalid ids or network errors', async () => {
+    const svc = new YouTubeEmbedService();
+    expect(await svc.getCaptions('bad')).toEqual([]);
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    expect(await svc.getCaptions('QJNwK2uJyGs')).toEqual([]);
   });
 });
