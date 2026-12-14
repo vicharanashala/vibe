@@ -325,7 +325,9 @@ describe('Strict mode (per-module/section/item opt-out)', () => {
       expect(s.version.totalItems).toBe(2);
       expect(s.module.strictModeEnabled ?? null).toBeNull();
       expect(s.section.strictModeEnabled ?? null).toBeNull();
-      expect(s.items.find((i: any) => i._id === item1).strictModeEnabled ?? null).toBeNull();
+      expect(
+        s.items.find((i: any) => i._id === item1).strictModeEnabled ?? null,
+      ).toBeNull();
 
       // Remove module -> totalItems = 0
       await putModule(false).expect(200);
@@ -346,7 +348,9 @@ describe('Strict mode (per-module/section/item opt-out)', () => {
       expect(s.items.find((i: any) => i._id === item1).strictModeEnabled).toBe(
         false,
       );
-      expect(s.items.find((i: any) => i._id === item2).strictModeEnabled ?? null).toBeNull();
+      expect(
+        s.items.find((i: any) => i._id === item2).strictModeEnabled ?? null,
+      ).toBeNull();
       expect(s.version.totalItems).toBe(1);
 
       // Clearing all back to inherit restores totalItems = 2

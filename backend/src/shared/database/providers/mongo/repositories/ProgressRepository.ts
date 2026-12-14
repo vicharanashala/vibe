@@ -1785,17 +1785,17 @@ class ProgressRepository {
             $match: {
               $expr: {
                 $or: [
-                  { $eq: ["$itemsGroup.items.isHidden", true] },
-                  { $eq: ["$itemsGroup.items.isDeleted", true] },
+                  {$eq: ['$itemsGroup.items.isHidden', true]},
+                  {$eq: ['$itemsGroup.items.isDeleted', true]},
                   {
                     $eq: [
                       {
                         $ifNull: [
-                          "$itemsGroup.items.strictModeEnabled",
+                          '$itemsGroup.items.strictModeEnabled',
                           {
                             $ifNull: [
-                              "$modules.sections.strictModeEnabled",
-                              { $ifNull: ["$modules.strictModeEnabled", true] },
+                              '$modules.sections.strictModeEnabled',
+                              {$ifNull: ['$modules.strictModeEnabled', true]},
                             ],
                           },
                         ],

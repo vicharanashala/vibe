@@ -1021,7 +1021,9 @@ class ProgressService extends BaseService {
     if (currentItemIndex !== -1) {
       for (let i = currentItemIndex + 1; i < rawVisibleItems.length; i++) {
         const candidate = rawVisibleItems[i];
-        if (resolveStrictMode(candidate, currentSection, currentModule).enabled) {
+        if (
+          resolveStrictMode(candidate, currentSection, currentModule).enabled
+        ) {
           return {
             moduleId,
             sectionId,
@@ -1116,7 +1118,9 @@ class ProgressService extends BaseService {
     if (currentItemIndex > 0) {
       for (let i = currentItemIndex - 1; i >= 0; i--) {
         const candidate = rawVisibleItems[i];
-        if (resolveStrictMode(candidate, currentSection, currentModule).enabled) {
+        if (
+          resolveStrictMode(candidate, currentSection, currentModule).enabled
+        ) {
           return {
             moduleId,
             sectionId,
