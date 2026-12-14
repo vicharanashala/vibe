@@ -93,8 +93,8 @@ export class ShareLinkController {
   @OpenAPI({
     summary: 'Fetch captions for a YouTube video',
     description:
-      'Returns timestamped subtitle cues so the student player can render '
-      + 'captions cleanly inside the cropped frame.',
+      'Returns timestamped subtitle cues so the student player can render ' +
+      'captions cleanly inside the cropped frame.',
   })
   async getYouTubeCaptions(
     @Params() params: YouTubeVideoIdParams,

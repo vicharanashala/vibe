@@ -224,7 +224,8 @@ export class YouTubeEmbedService {
     const cues = await this.fetchCaptionsFromYouTube(videoId);
     this.captionCache.set(videoId, {
       cues,
-      expiresAt: now + (cues.length > 0 ? CAPTION_CACHE_TTL_MS : CAPTION_EMPTY_TTL_MS),
+      expiresAt:
+        now + (cues.length > 0 ? CAPTION_CACHE_TTL_MS : CAPTION_EMPTY_TTL_MS),
     });
     return cues;
   }

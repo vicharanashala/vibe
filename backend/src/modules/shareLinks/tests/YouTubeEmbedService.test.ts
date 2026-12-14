@@ -115,7 +115,11 @@ describe('YouTubeEmbedService.check', () => {
 describe('parseYouTubeJson3Captions', () => {
   it('extracts timed text cues and skips blank append events', () => {
     const cues = parseYouTubeJson3Captions([
-      {tStartMs: 560, dDurationMs: 2400, segs: [{utf8: 'hello'}, {utf8: ' world'}]},
+      {
+        tStartMs: 560,
+        dDurationMs: 2400,
+        segs: [{utf8: 'hello'}, {utf8: ' world'}],
+      },
       {tStartMs: 2000, dDurationMs: 500, segs: [{utf8: '\n'}]},
       {tStartMs: 3000, dDurationMs: 2000, segs: [{utf8: 'second\nline'}]},
     ]);
@@ -139,8 +143,17 @@ describe('YouTubeEmbedService.getCaptions', () => {
           captions: {
             playerCaptionsTracklistRenderer: {
               captionTracks: [
-                {languageCode: 'en', kind: 'asr', baseUrl: 'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs&kind=asr'},
-                {languageCode: 'en', baseUrl: 'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs'},
+                {
+                  languageCode: 'en',
+                  kind: 'asr',
+                  baseUrl:
+                    'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs&kind=asr',
+                },
+                {
+                  languageCode: 'en',
+                  baseUrl:
+                    'https://www.youtube.com/api/timedtext?v=QJNwK2uJyGs',
+                },
               ],
             },
           },
@@ -150,7 +163,13 @@ describe('YouTubeEmbedService.getCaptions', () => {
         ok: true,
         status: 200,
         json: async () => ({
-          events: [{tStartMs: 1000, dDurationMs: 2500, segs: [{utf8: 'Manual caption'}]}],
+          events: [
+            {
+              tStartMs: 1000,
+              dDurationMs: 2500,
+              segs: [{utf8: 'Manual caption'}],
+            },
+          ],
         }),
       } as Response);
 
