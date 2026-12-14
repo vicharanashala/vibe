@@ -123,6 +123,14 @@ class BundleItem {
   @IsBoolean()
   @JSONSchema({
     description:
+      'Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above.',
+  })
+  strictModeEnabled?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
       'Lock setting: true locks, false keeps open; absent or null inherits from the level above.',
   })
   isLocked?: boolean | null;
@@ -169,6 +177,14 @@ class BundleSection {
   @IsBoolean()
   @JSONSchema({
     description:
+      'Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above.',
+  })
+  strictModeEnabled?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
       'Lock setting: true locks, false keeps open; absent or null inherits from the level above.',
   })
   isLocked?: boolean | null;
@@ -201,6 +217,14 @@ class BundleModule {
       'Study-mode setting: true allows, false disallows; absent or null inherits from the level above.',
   })
   studyModeEnabled?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      'Strict-mode setting: true includes in strict mode and progress, false removes from strict mode; absent or null inherits from the level above.',
+  })
+  strictModeEnabled?: boolean | null;
 
   @IsOptional()
   @IsBoolean()

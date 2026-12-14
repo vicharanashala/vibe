@@ -37,6 +37,7 @@ import {
 } from '../abilities/versionAbilities.js';
 import { subject } from '@casl/ability';
 import {StudyModeBody} from '../classes/validators/StudyModeValidators.js';
+import {StrictModeBody} from '../classes/validators/StrictModeValidators.js';
 import {ContentLockBody} from '../classes/validators/ContentLockValidators.js';
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
@@ -363,6 +364,82 @@ Accessible to:
       changes: {
         before: {studyModeEnabled: existingModule?.studyModeEnabled ?? null},
         after: {studyModeEnabled: body.studyModeEnabled},
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+
+    return {version: instanceToPlain(updated)};
+  }
+
+  @OpenAPI({
+    summary: "Set this module's strict-mode setting",
+    description: `Includes or removes every section and item in the module from strict mode and strict progress (unless overridden below), or clears the setting (null) so it inherits default strict-mode inclusion.<br/>
+Accessible to:
+- Instructors or managers of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put('/versions/:versionId/modules/:moduleId/strict-mode')
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(ModuleDataResponse, {
+    description: 'Module strict-mode setting updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(ModuleNotFoundErrorResponse, {
+    description: 'Module not found',
+    statusCode: 404,
+  })
+  async updateStrictMode(
+    @Params() params: VersionModuleParams,
+    @Body() body: StrictModeBody,
+    @Ability(getCourseVersionAbility) {ability, user},
+    @Req() req: Request,
+  ) {
+    const {versionId, moduleId} = params;
+
+    const courseVersionSubject = subject('CourseVersion', {versionId});
+    if (!ability.can(CourseVersionActions.Modify, courseVersionSubject)) {
+      throw new ForbiddenError(
+        'You do not have permission to update modules in this course version',
+      );
+    }
+
+    const getCourse = await this.courseVersionService.readCourseVersion(
+      versionId,
+      user._id,
+    );
+    const existingModule = getCourse.modules.find(
+      module => module.moduleId === moduleId,
+    );
+
+    const updated = await this.service.updateModuleStrictMode(
+      versionId,
+      moduleId,
+      body.strictModeEnabled,
+    );
+
+    setAuditTrail(req, {
+      category: AuditCategory.MODULE,
+      action: AuditAction.MODULE_UPDATE_STRICT_MODE,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseId: ObjectId.createFromHexString(getCourse.courseId.toString()),
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        moduleId: ObjectId.createFromHexString(moduleId),
+      },
+      changes: {
+        before: {strictModeEnabled: existingModule?.strictModeEnabled ?? null},
+        after: {strictModeEnabled: body.strictModeEnabled},
       },
       outcome: {
         status: OutComeStatus.SUCCESS,

@@ -92,6 +92,8 @@ export interface IModule {
   proctoringDetectors?: IDetectorSettings[] | null;
   // Absent/null means "inherit" — see resolveStudyMode below.
   studyModeEnabled?: boolean | null;
+  // Absent/null means "inherit" (counts in strict mode) — see resolveStrictMode below.
+  strictModeEnabled?: boolean | null;
   // Absent/null means "inherit" — see resolveContentLock below.
   isLocked?: boolean | null;
   sections: ISection[];
@@ -109,6 +111,8 @@ export interface ISection {
   isHidden: boolean;
   // Absent/null means "inherit from the module" — see resolveStudyMode below.
   studyModeEnabled?: boolean | null;
+  // Absent/null means "inherit from the module" — see resolveStrictMode below.
+  strictModeEnabled?: boolean | null;
   // Absent/null means "inherit from the module" — see resolveContentLock below.
   isLocked?: boolean | null;
   itemsGroupId?: ID;
@@ -443,6 +447,41 @@ export function resolveStudyMode(
     return {allowed: courseModule.studyModeEnabled, source: 'module'};
   }
   return {allowed: true, source: 'default'};
+}
+
+export type StrictModeSource = 'item' | 'section' | 'module' | 'default';
+
+export interface IResolvedStrictMode {
+  enabled: boolean;
+  source: StrictModeSource;
+}
+
+type StrictModeNode = {strictModeEnabled?: boolean | null} | undefined | null;
+
+/**
+ * Resolve whether an item is included in strict mode (and its progress),
+ * given the item's own setting (stored on its ItemsGroup ref, like isHidden),
+ * its section's and its module's.
+ *
+ * Most specific wins: item > section > module. With nothing set anywhere,
+ * strict mode is enabled (`source: 'default'`), preserving existing behavior
+ * unless the instructor explicitly removes an item/section/module from strict mode.
+ */
+export function resolveStrictMode(
+  item: StrictModeNode,
+  section: StrictModeNode,
+  courseModule: StrictModeNode,
+): IResolvedStrictMode {
+  if (item?.strictModeEnabled != null) {
+    return {enabled: item.strictModeEnabled, source: 'item'};
+  }
+  if (section?.strictModeEnabled != null) {
+    return {enabled: section.strictModeEnabled, source: 'section'};
+  }
+  if (courseModule?.strictModeEnabled != null) {
+    return {enabled: courseModule.strictModeEnabled, source: 'module'};
+  }
+  return {enabled: true, source: 'default'};
 }
 
 export type ContentLockSource = 'item' | 'section' | 'module' | 'default';
