@@ -196,8 +196,13 @@ export function useProgressPercentage(courseId: string, versionId: string) {
   });
 }
 
-export function useCurrentPath(courseId: string, versionId: string) {
+export function useCurrentPath(
+  courseId: string,
+  versionId: string,
+  options: { refetchOnMount?: boolean | 'always' } = {},
+) {
   return useQuery({
+    ...options,
     queryKey: courseKeys.currentPath(courseId, versionId),
     queryFn: async () =>
       unwrap(
