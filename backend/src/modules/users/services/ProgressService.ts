@@ -2896,6 +2896,34 @@ class ProgressService extends BaseService {
         cohortId,
       );
 
+      // The next item may already be completed, e.g. after an instructor
+      // adds a lesson before items the student had finished. Pointing at it
+      // would strand the student: a completed item can't be finished again,
+      // so the pointer would never move and the course never complete. Move
+      // on past completed items; running off the end counts as finishing the
+      // last item. A quiz is only completed once passed, so this stops at one
+      // still to pass. A next item chosen by the client is left as given.
+      if (nextItem && !nextItemId) {
+        const alreadyCompleted = new Set(
+          completedItemsArray.map(id => id.toString()),
+        );
+        const visited = new Set<string>();
+        while (
+          nextItem &&
+          alreadyCompleted.has(nextItem.itemId.toString()) &&
+          !visited.has(nextItem.itemId.toString())
+        ) {
+          visited.add(nextItem.itemId.toString());
+          nextItem = await this.getNextItemInSequence(
+            courseVersion,
+            nextItem.moduleId,
+            nextItem.sectionId,
+            nextItem.itemId,
+          );
+        }
+        isCompleted = !nextItem;
+      }
+
       // ----------------------------------------------------
       // 4. NON-LINEAR PROGRESSION FINAL COMPLETION CHECK
       // ----------------------------------------------------
