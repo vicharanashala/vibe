@@ -311,7 +311,12 @@ function GreenGate({
   // date (opening this lesson can itself move it), even while still "fresh".
   const path = useCurrentPath(ref.courseId, ref.versionId, { refetchOnMount: 'always' });
   const settings = useCourseSettings(ref.courseId, ref.versionId);
-  const lockedByOrder = isOrderLocked({
+  // The order lock is decided when the lesson opens; once open, it stays open.
+  // Finishing it moves the pointer on a moment before this lesson's own
+  // refetch marks it done, which would otherwise flash the locked screen over
+  // the lesson just finished.
+  const [opened, setOpened] = useState(false);
+  const lockedByOrder = !opened && isOrderLocked({
     linear: isLinearCourse(settings.data),
     alreadyDone: Boolean(item.isAlreadyWatched),
     itemId: ref.itemId,
@@ -327,6 +332,9 @@ function GreenGate({
     settings.isPending ||
     (lockedByOrder && !path.isFetchedAfterMount);
   const isLocked = !pending && lockedByOrder;
+  useEffect(() => {
+    if (!pending && !isLocked) setOpened(true);
+  }, [pending, isLocked]);
   // Hooks must run unconditionally — don't gate this call behind the early
   // returns below. Instead it takes its own `enabled` flag, so a lesson that's
   // still loading or locked never opens the camera for content it isn't showing.

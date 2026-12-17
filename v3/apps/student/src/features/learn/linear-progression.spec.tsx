@@ -90,6 +90,24 @@ describe('strict mode and the course’s linear-progression setting', () => {
     expect(lockShown).toBe(false);
   });
 
+  it('doesn’t lock the lesson just finished when the position moves on', async () => {
+    withLinear(true);
+    const base = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === CURRENT_PATH ? ok({ ...path, item: { ...path.item, id: 'later-item' } }) : base(p, ...rest),
+    );
+    renderApp(laterUrl);
+    expect(await screen.findByText(fixtures.itemBlog.item.details.content)).toBeInTheDocument();
+    // Finishing it moves the pointer on before this lesson's own refetch marks it done.
+    queryClient.setQueryData(courseKeys.currentPath(enrollment.courseId, enrollment.courseVersionId), {
+      ...path,
+      item: { ...path.item, id: 'next-item' },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByRole('heading', { name: 'Finish the earlier lessons first' })).not.toBeInTheDocument();
+    expect(screen.getByText(fixtures.itemBlog.item.details.content)).toBeInTheDocument();
+  });
+
   it('shows neither the lesson nor the locked screen while the setting loads', async () => {
     withLinear(false, true);
     renderApp(laterUrl);
