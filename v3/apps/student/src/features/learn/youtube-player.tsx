@@ -3,6 +3,7 @@ import {
   CaptionsOffIcon,
   EyeIcon,
   EyeOffIcon,
+  Loader2Icon,
   MaximizeIcon,
   MinimizeIcon,
   PauseIcon,
@@ -286,6 +287,8 @@ export function YouTubePlayer({
   menuOpenRef.current = menuOpen;
   const [problem, setProblem] = useState<string | null>(null);
   const [loadingSlowly, setLoadingSlowly] = useState(false);
+  /** Play was pressed and YouTube hasn't started (or stopped) yet. */
+  const [starting, setStarting] = useState(false);
   /** After a failure: lift the cover so YouTube's own message (and any sign-in or check) can be seen and used. */
   const [reveal, setReveal] = useState(false);
   /** Bumped by Try again: recreates the player from scratch. */
@@ -334,6 +337,7 @@ export function YouTubePlayer({
     if (!player) return;
     setProblem(null);
     setLoadingSlowly(false);
+    setStarting(true);
     player.playVideo();
     window.clearTimeout(startTimer.current);
     startTimer.current = window.setTimeout(() => {
@@ -361,6 +365,7 @@ export function YouTubePlayer({
     setFurthest(start);
     setProblem(null);
     setLoadingSlowly(false);
+    setStarting(false);
     setReveal(false);
     setAvailableQualities([]);
     setControlsActive(true);
@@ -392,6 +397,8 @@ export function YouTubePlayer({
           },
           onStateChange: (e) => {
             stateRef.current = e.data;
+            // Unstarted (-1) and buffering (3) are still on the way to playing.
+            if (e.data !== -1 && e.data !== BUFFERING) setStarting(false);
             if (e.data === YT.PlayerState.PLAYING && pausedRef.current) player?.pauseVideo();
             const isPlaying = e.data === YT.PlayerState.PLAYING;
             if (isPlaying) {
@@ -420,6 +427,7 @@ export function YouTubePlayer({
           onError: (e) => {
             window.clearTimeout(startTimer.current);
             setLoadingSlowly(false);
+            setStarting(false);
             setProblem(youTubeErrorMessage(e.data));
           },
         },
@@ -534,10 +542,12 @@ export function YouTubePlayer({
       return;
     }
     if (pausedRef.current) return;
+    // Already on its way: pressing Play again would only restart the checks.
+    if (starting) return;
     // At the end of the clip, play starts it again.
     if (clipEnd > start && current >= clipEnd - 0.5) player.seekTo(start, true);
     startPlayback.current();
-  }, [ready, playing, clipEnd, start, current, problem, retry]);
+  }, [ready, playing, starting, clipEnd, start, current, problem, retry]);
 
   const toggleCaptions = () => {
     const player = playerRef.current;
@@ -590,13 +600,17 @@ export function YouTubePlayer({
   const length = Math.max(clipEnd - start, 0);
   const qualities = qualityOptions(availableQualities);
   const canSkipForward = clampSeek(current + SKIP_SECONDS, limits) > current + 0.5;
+  // A spinner in place of Play while the player loads and after Play is
+  // pressed, until the video starts. A Play button that does nothing yet
+  // looked broken, and students pressed it again and again.
+  const loading = !problem && (!ready || starting);
   // Cover the embed with the static thumbnail only before first play, after the
   // video finishes (so YouTube's end-screen recommendations don't show), or on
   // error. When paused mid-playback, keep the real video frame visible behind
   // the shield and cropped iframe.
   const showThumbnail = !hasPlayed || ended || Boolean(problem);
   const isPausedFrame = hasPlayed && !playing && !ended && !problem && !loadingSlowly && !paused && !reveal;
-  const centerVisible = !isPausedFrame || controlsActive;
+  const centerVisible = !isPausedFrame || controlsActive || loading;
   const barVisible = !fullscreen || !hasPlayed || ended || Boolean(problem) || reveal || paused || controlsActive || barHovered || dragging || menuOpen;
   const currentCaptions = captions ? activeCaptions(captionCues, current) : [];
 
@@ -681,12 +695,18 @@ export function YouTubePlayer({
                 centerVisible ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
               )}
               onClick={togglePlay}
-              disabled={problem ? paused : !ready || paused}
+              disabled={problem ? paused : loading || paused}
               tabIndex={centerVisible ? undefined : -1}
               aria-hidden={centerVisible ? undefined : true}
-              aria-label={problem ? 'Try again' : 'Play'}
+              aria-label={problem ? 'Try again' : loading ? 'Loading video' : 'Play'}
             >
-              {problem ? <RotateCwIcon className="size-7" aria-hidden /> : <PlayIcon className="size-7 fill-current" aria-hidden />}
+              {problem ? (
+                <RotateCwIcon className="size-7" aria-hidden />
+              ) : loading ? (
+                <Loader2Icon className="size-7 animate-spin" aria-hidden />
+              ) : (
+                <PlayIcon className="size-7 fill-current" aria-hidden />
+              )}
             </Button>
             {problem && (
               <Button variant="secondary" size="sm" className="pointer-events-auto relative mt-3" onClick={() => setReveal(true)}>

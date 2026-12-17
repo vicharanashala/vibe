@@ -216,6 +216,38 @@ describe('YouTubePlayer', () => {
     expect((await screen.findAllByRole('menuitemradio')).map((o) => o.textContent)).toEqual(['Auto', '720p', '360p']);
   });
 
+  it('shows a spinner instead of Play until the player is ready', async () => {
+    const yt = installFakeYouTube();
+    render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    expect(screen.getByRole('button', { name: 'Loading video' })).toBeDisabled();
+    await yt.ready();
+    expect(screen.queryByRole('button', { name: 'Loading video' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2);
+  });
+
+  it('shows a spinner after Play until the video starts, and doesn’t ask twice', async () => {
+    const yt = installFakeYouTube();
+    render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt.ready();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]);
+    await yt.buffering();
+    expect(screen.getByRole('button', { name: 'Loading video' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(yt.player.playVideo).toHaveBeenCalledTimes(1);
+    await yt.playing();
+    expect(screen.queryByRole('button', { name: 'Loading video' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+  });
+
+  it('shows Play again if YouTube stops before playing', async () => {
+    const yt = installFakeYouTube();
+    render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt.ready();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]);
+    await yt.pausedEvent();
+    expect(screen.getAllByRole('button', { name: 'Play' })[0]).toBeEnabled();
+  });
+
   it('won’t play while a proctoring block pauses the lesson', async () => {
     const yt = installFakeYouTube();
     render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward paused />);
