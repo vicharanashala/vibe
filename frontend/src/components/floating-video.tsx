@@ -1,11 +1,11 @@
-import React, { useRef, useEffect, useState, useCallback, JSX} from 'react';
+import React, { Suspense, lazy, useRef, useEffect, useState, useCallback, JSX} from 'react';
 import ReactDOM from 'react-dom';
 import { ChevronUp, ChevronDown, PictureInPicture2, SquareArrowOutDownLeft} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import GestureDetector from './ai/GestureDetector';
-import BlurDetection from './ai/BlurDetector';
-import SpeechDetector from './ai/SpeechDetector';
-import FaceDetectors from './ai/FaceDetectors';
+const GestureDetector = lazy(() => import('./ai/GestureDetector'));
+const BlurDetection = lazy(() => import('./ai/BlurDetector'));
+const SpeechDetector = lazy(() => import('./ai/SpeechDetector'));
+const FaceDetectors = lazy(() => import('./ai/FaceDetectors'));
 import FaceRecognitionOverlay from './ai/FaceRecognitionOverlay';
 // import FaceRecognitionIntegrated from '../ai-components/FaceRecognitionIntegrated';
 import useCameraProcessor from './ai/useCameraProcessor';
@@ -1433,6 +1433,7 @@ const lastCalledRef = useRef<number>(0);
 
       {/* AI Components - Only render if enabled in proctoring settings */}
       <div className="hidden">
+        <Suspense fallback={null}>
         {isBlurDetectionEnabled && (
           <BlurDetection 
             key={`blur-${aiComponentsKey}`}
@@ -1484,6 +1485,7 @@ const lastCalledRef = useRef<number>(0);
           //   settings={isFaceCountDetectionEnabled, isFaceRecognitionEnabled, isFocusEnabled}
           // />
         )}
+        </Suspense>
       </div>
 
       {/* Resize Handle - Only show when not collapsed and popped out */}
