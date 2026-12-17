@@ -119,13 +119,22 @@ export default function CoursePage() {
 
   // Check for microphone and camera access, otherwise redirect to dashboard
   useEffect(() => {
+    let cancelled = false;
     async function checkMediaPermissions() {
       try {
         // Try to get both camera and microphone access
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
         // Proctoring check: block virtual camera usage at session start
         // This ensures user cannot enter course with spoofed camera
         const violations = await runProctoringChecks(stream);
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
 
         if (violations.length > 0) {
           stream.getTracks().forEach(t => t.stop());
@@ -140,10 +149,19 @@ export default function CoursePage() {
         registerStream("course-page-stream", stream);
         streamRef.current = stream;
       } catch (err) {
+        if (cancelled) return;
         alert("Please allow camera and microphone access to continue. You will be redirected to the dashboard if access is denied.");
         try {
           const retryStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          if (cancelled) {
+            retryStream.getTracks().forEach(t => t.stop());
+            return;
+          }
           const violations = await runProctoringChecks(retryStream);
+          if (cancelled) {
+            retryStream.getTracks().forEach(t => t.stop());
+            return;
+          }
           
           if (violations.length > 0) {
           retryStream.getTracks().forEach(t => t.stop());
@@ -158,7 +176,9 @@ export default function CoursePage() {
           registerStream("course-page-retrystream", retryStream);
           streamRef.current = retryStream;
         } catch (err) {
-          router.navigate({ to: '/student' });
+          if (!cancelled) {
+            router.navigate({ to: '/student' });
+          }
         }
       }
     }
@@ -166,11 +186,14 @@ export default function CoursePage() {
       checkMediaPermissions();
     }
     return () => {
+      cancelled = true;
       // Clean up media tracks on unmount or navigation
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
         streamRef.current = null;
       }
+      unRegisterStream("course-page-stream");
+      unRegisterStream("course-page-retrystream");
     };
     // allProctorsDisabled is a real dependency, not just an extra guard: when
     // it flips back to false (an item re-enabling detectors after an earlier

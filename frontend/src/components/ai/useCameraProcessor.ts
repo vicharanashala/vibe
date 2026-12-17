@@ -18,46 +18,67 @@ const useCameraProcessor = (frameRate = 3) => {
   const [faces, setFaces] = useState<faceDetection.Face[]>([]);
   const cameraProcessorRef = useRef<CameraProcessor | null>(null);
   const workerRef = useRef<Worker | null>(null);
-  const modelReadyRef = useRef(false); // Add a ref to track model readiness without causing re-renders
+  const modelReadyRef = useRef(false);
+  const detectionInFlightRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+
     const initializeCamera = async () => {
       // Clean up previous processor
       if (cameraProcessorRef.current) {
-        cameraProcessorRef.current.stopCapturing();
+        cameraProcessorRef.current.dispose();
       }
 
-      cameraProcessorRef.current = new CameraProcessor(frameRate);
+      const processor = new CameraProcessor(frameRate);
+      cameraProcessorRef.current = processor;
 
-      if (!videoRef.current || !cameraProcessorRef.current) return;
+      if (!videoRef.current) return;
 
-      // Initialize processor directly as React useEffect runs after the DOM element is mounted
-      await cameraProcessorRef.current.initialize(videoRef.current);
+      try {
+        await processor.initialize(videoRef.current);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("[useCameraProcessor] Camera initialization failed:", err);
+        }
+        return;
+      }
+
+      if (cancelled) {
+        processor.dispose();
+        return;
+      }
 
       // Small delay before starting capture to ensure everything is ready
-      setTimeout(() => {
-        cameraProcessorRef.current?.startCapturing();
+      startTimer = setTimeout(() => {
+        if (!cancelled) {
+          cameraProcessorRef.current?.startCapturing();
+        }
       }, 200);
     };
 
-    initializeCamera();
+    void initializeCamera();
 
     return () => {
-      cameraProcessorRef.current?.stopCapturing();
+      cancelled = true;
+      if (startTimer) {
+        clearTimeout(startTimer);
+      }
+      cameraProcessorRef.current?.dispose();
     };
   }, [frameRate]);
-
-  
 
   useEffect(() => {
     if (!cameraProcessorRef.current) return;
 
-    // ✅ Clean up previous worker
+    // Clean up previous worker
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
       setModelReady(false);
       modelReadyRef.current = false;
+      detectionInFlightRef.current = false;
       setFaces([]);
     }
 
@@ -66,103 +87,55 @@ const useCameraProcessor = (frameRate = 3) => {
 
     workerRef.current.onmessage = (event) => {
       if (event.data.type === "MODEL_READY") {
-        // console.log("[useCameraProcessor] Face detection model ready");
-        console.log("✅ MODEL_READY received, setting modelReady to true");
         setModelReady(true);
         modelReadyRef.current = true;
       } else if (event.data.type === "DETECTION_RESULT") {
-        //   console.log("Face Detection Result:", event.data.faces);
-        // console.log("✅ DETECTION_RESULT received, faces:", event.data.faces.length);
+        detectionInFlightRef.current = false;
         setFaces(event.data.faces);
       } else if (event.data.type === "ERROR") {
+        detectionInFlightRef.current = false;
         console.error("Worker Error:", event.data.message);
       }
     };
 
     workerRef.current.onerror = (error) => {
+      detectionInFlightRef.current = false;
       console.error("[useCameraProcessor] Worker error:", error);
     };
 
     workerRef.current.postMessage({ type: "INIT" });
 
-    // ML Processor function
+    // ML Processor function: gate to 1 in-flight detection at a time so slow
+    // devices never build a backlog of queued ImageBitmaps in RAM/VRAM.
     const processWithML: MLProcessor = (image) => {
-
-      // console.log("📹 ML Processor called - modelReady:", modelReady, "modelReadyRef:", modelReadyRef.current, "worker exists:", !!workerRef.current);
-  
-      // Using ref instead of state
-      if (!workerRef.current || !modelReadyRef.current) {
-        // console.log("📹 Skipping frame - worker not ready");
+      if (!workerRef.current || !modelReadyRef.current || detectionInFlightRef.current) {
+        image.close();
         return;
       }
-      
+
+      detectionInFlightRef.current = true;
       try {
-        // console.log("✅ Sending frame to worker - image size:", image.width, "x", image.height);
         workerRef.current.postMessage({ type: "DETECT_FACES", image }, [image]);
       } catch (error) {
+        detectionInFlightRef.current = false;
+        image.close();
         console.error("Error processing image:", error);
       }
-
-      // console.log("📹 ML Processor called - modelReady:", modelReady, "worker exists:", !!workerRef.current);
-      
-      // // if (!workerRef.current || !modelReady) {
-      // if (!workerRef.current || !modelReady) {
-      //   console.log("📹 Skipping frame - worker not ready");
-      //   return;
-      // }
-      
-      // try {
-      //   console.log("📹 Sending frame to worker, image size:", image.width, "x", image.height);
-      //   workerRef.current.postMessage({ type: "DETECT_FACES", image }, [image]);
-      // } catch (error) {
-      //   console.error("Error processing image:", error);
-      // }
     };
 
     cameraProcessorRef.current.addMLProcessor(processWithML);
 
     return () => {
-    if (workerRef.current) {
-      workerRef.current.terminate();
-      workerRef.current = null;
-    }
-    modelReadyRef.current = false;
-  };
-}, []);
-
-  useEffect(() => {
-    console.log("🔍 useCameraProcessor State:", {
-      modelReady,
-      facesCount: faces.length,
-      hasWorker: !!workerRef.current,
-      hasVideo: !!videoRef.current
-    });
-  }, [modelReady, faces.length]);
-
-  //   const processWithML: MLProcessor = (image) => {
-  //     // if (!workerRef.current || !modelReady) return;
-  //     if (!workerRef.current || !modelReadyRef.current) return;
-  //     try {
-  //       workerRef.current.postMessage({ type: "DETECT_FACES", image }, [image]);
-  //     } catch (error) {
-  //       console.error("Error processing image:", error);
-  //     }
-  //   };
-
-  //   cameraProcessorRef.current.addMLProcessor(processWithML);
-
-  //   return () => {
-  //     if (workerRef.current) {
-  //       workerRef.current.terminate();
-  //       workerRef.current = null;
-  //     }
-  //     modelReadyRef.current = false;
-  //   };
-  // }, []);
-  // }, [modelReady]);
+      if (workerRef.current) {
+        workerRef.current.terminate();
+        workerRef.current = null;
+      }
+      modelReadyRef.current = false;
+      detectionInFlightRef.current = false;
+    };
+  }, []);
 
   return { videoRef, modelReady, faces, imageSrcs };
-
 };
 
 export default useCameraProcessor;
