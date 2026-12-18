@@ -2255,8 +2255,24 @@ return false;
         }
       />
 
-      {/* AI companion placeholder surfaces (chat / talk / discussion) */}
-      <AiActionSheet active={aiSheet} onClose={() => setAiSheet(null)} />
+      {/* AI companion surfaces (chat is live; talk / discussion remain placeholders) */}
+      <AiActionSheet
+        active={aiSheet}
+        lesson={
+          COURSE_ID && VERSION_ID && selectedItemId
+            ? {
+                courseId: COURSE_ID,
+                courseVersionId: VERSION_ID,
+                itemId: selectedItemId,
+                cohortId: COHORT_ID || undefined,
+                moduleId: selectedModuleId || undefined,
+                sectionId: selectedSectionId || undefined,
+                lessonTitle: currentItem?.name,
+              }
+            : null
+        }
+        onClose={() => setAiSheet(null)}
+      />
 
       {/* Report (flag) — real, existing feature */}
       <FlagModal
