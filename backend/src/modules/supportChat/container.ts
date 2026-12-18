@@ -1,7 +1,7 @@
 import { ContainerModule } from 'inversify';
 import { SUPPORT_CHAT_TYPES } from './types.js';
 import { FAQRepository, SupportQuestionRepository } from './repositories/providers/mongodb/index.js';
-import { ChatService, FAQRetrievalService, AdminService } from './services/index.js';
+import { ChatService, FAQRetrievalService, AdminService, LessonChatService } from './services/index.js';
 import { ChatController, AdminController } from './controllers/index.js';
 
 // Everything here is injected by symbol, and the symbol bindings carry the
@@ -28,6 +28,12 @@ export const supportChatContainerModule = new ContainerModule(options => {
 
   options.bind(ChatService).toSelf().inSingletonScope();
   options.bind(SUPPORT_CHAT_TYPES.ChatService).to(ChatService).inSingletonScope();
+
+  options.bind(LessonChatService).toSelf().inSingletonScope();
+  options
+    .bind(SUPPORT_CHAT_TYPES.LessonChatService)
+    .to(LessonChatService)
+    .inSingletonScope();
 
   options.bind(AdminService).toSelf().inSingletonScope();
   options.bind(SUPPORT_CHAT_TYPES.AdminService).to(AdminService).inSingletonScope();
