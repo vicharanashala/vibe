@@ -220,11 +220,14 @@ export default function AuthPage() {
       });
 
       navigate({ to: `/${activeRole}` });
-    } catch (error) {
+    } catch (error: any) {
       console.error("Google Login Failed", error);
+      const detail = error?.code || error?.message || "";
       setFormErrors({
         ...formErrors,
-        auth: "Failed to sign in with Google. Please try again."
+        auth: detail
+          ? `Failed to sign in with Google: ${detail}`
+          : "Failed to sign in with Google. Please try again."
       });
     } finally {
       setLoading(false);

@@ -12,11 +12,64 @@ import {
   toCourseAnalytics,
   aggregateContentMix,
   averageQuizPercent,
+  CourseAnalytics,
 } from "@/components/analytics/analytics-utils";
 import { ContentMixCard } from "@/components/analytics/ContentMixCard";
 import { QuizPerformanceCard } from "@/components/analytics/QuizPerformanceCard";
 import { VelocityCard } from "@/components/analytics/VelocityCard";
 import { CourseBreakdownTable } from "@/components/analytics/CourseBreakdownTable";
+import { LearningConsistencyCalendar } from "@/components/analytics/LearningConsistencyCalendar";
+
+const DEMO_COURSES: CourseAnalytics[] = [
+  {
+    id: "demo-course-mern:demo-v1",
+    name: "MERN Stack Development - Summership 2026",
+    progress: 100,
+    completedItems: 565,
+    totalItems: 565,
+    remaining: 0,
+    videos: { done: 280, total: 280 },
+    quizzes: { done: 260, total: 260 },
+    articles: { done: 25, total: 25 },
+    projects: { done: 0, total: 0 },
+    quizScore: 3623,
+    quizMaxScore: 4368,
+    quizPercent: 83,
+    status: "completed",
+  },
+  {
+    id: "demo-course-ai:demo-v1",
+    name: "Fundamentals of AI - Summership 2026",
+    progress: 100,
+    completedItems: 314,
+    totalItems: 314,
+    remaining: 0,
+    videos: { done: 155, total: 155 },
+    quizzes: { done: 144, total: 144 },
+    articles: { done: 15, total: 15 },
+    projects: { done: 0, total: 0 },
+    quizScore: 416,
+    quizMaxScore: 464,
+    quizPercent: 90,
+    status: "completed",
+  },
+  {
+    id: "demo-course-onboarding:demo-v1",
+    name: "Internship - Onboarding",
+    progress: 100,
+    completedItems: 22,
+    totalItems: 22,
+    remaining: 0,
+    videos: { done: 11, total: 11 },
+    quizzes: { done: 8, total: 8 },
+    articles: { done: 2, total: 2 },
+    projects: { done: 0, total: 0 },
+    quizScore: 100,
+    quizMaxScore: 110,
+    quizPercent: 91,
+    status: "completed",
+  },
+];
 
 export default function LearningAnalytics() {
   const { token } = useAuthStore();
@@ -55,18 +108,57 @@ export default function LearningAnalytics() {
     [detailsData, lessonsByVersion],
   );
 
-  const contentMix = useMemo(() => aggregateContentMix(courses), [courses]);
-  const avgQuiz = useMemo(() => averageQuizPercent(courses), [courses]);
+  const isDemo = import.meta.env.DEV && (import.meta.env.VITE_CALENDAR_DEMO === "true" || !token);
 
-  const overallProgress = Math.round(stats?.overallProgress ?? 0);
-  const completedCourses = stats?.completedCourses ?? courses.filter((c: any) => c.progress >= 100).length;
-  const totalCourses = stats?.totalCourses ?? courses.length;
+  const displayCourses = useMemo(() => {
+    if (courses.length > 0) return courses;
+    if (isDemo) return DEMO_COURSES;
+    return [];
+  }, [courses, isDemo]);
+
+  const courseNames = useMemo(() => {
+    const names: Record<string, string> = {};
+    const toId = (value: any): string => {
+      if (value == null) return "";
+      if (typeof value === "string") return value;
+      if (value?.buffer?.data) return bufferToHex(value);
+      if (value?._id != null) return toId(value._id);
+      return String(value);
+    };
+
+    ((detailsData as any)?.enrollments || []).forEach((entry: any) => {
+      const courseId = toId(entry.courseId ?? entry.course?._id);
+      const versionId = toId(entry.courseVersionId ?? entry.versionId);
+      const name = entry.course?.name ?? entry.courseName;
+      if (courseId && versionId && name) {
+        names[courseId + ":" + versionId] = name;
+      }
+    });
+
+    if (Object.keys(names).length === 0 && isDemo) {
+      DEMO_COURSES.forEach((c) => {
+        names[c.id] = c.name;
+      });
+    }
+
+    return names;
+  }, [detailsData, isDemo]);
+
+  const contentMix = useMemo(() => aggregateContentMix(displayCourses), [displayCourses]);
+  const avgQuiz = useMemo(() => averageQuizPercent(displayCourses), [displayCourses]);
+
+  const usingDemo = courses.length === 0 && displayCourses.length > 0;
+  const overallProgress = usingDemo ? 100 : Math.round(stats?.overallProgress ?? 0);
+  const completedCourses = usingDemo
+    ? displayCourses.filter((c: any) => c.progress >= 100).length
+    : (stats?.completedCourses ?? courses.filter((c: any) => c.progress >= 100).length);
+  const totalCourses = usingDemo ? displayCourses.length : (stats?.totalCourses ?? courses.length);
   // Sum lessons from per-course data (the stats aggregate often reports 0 here).
-  const summedCompleted = courses.reduce((s: number, c: any) => s + c.completedItems, 0);
-  const summedTotal = courses.reduce((s: number, c: any) => s + c.totalItems, 0);
+  const summedCompleted = displayCourses.reduce((s: number, c: any) => s + c.completedItems, 0);
+  const summedTotal = displayCourses.reduce((s: number, c: any) => s + c.totalItems, 0);
   const completedItems = summedTotal > 0 ? summedCompleted : (stats?.completedItems ?? 0);
   const totalItems = summedTotal > 0 ? summedTotal : (stats?.totalItems ?? 0);
-  const activeCourses = courses.filter((c: any) => c.progress < 100).length;
+  const activeCourses = displayCourses.filter((c: any) => c.progress < 100).length;
 
   const isLoading = detailsLoading || enrollmentsLoading || statsLoading;
 
@@ -82,9 +174,11 @@ export default function LearningAnalytics() {
         }
       />
 
-      {isLoading ? (
+      <LearningConsistencyCalendar courseNames={courseNames} />
+
+      {isLoading && displayCourses.length === 0 ? (
         <AnalyticsSkeleton />
-      ) : courses.length === 0 ? (
+      ) : displayCourses.length === 0 ? (
         <EmptyState
           title="No analytics yet"
           description="Enroll in a course and start learning to see your analytics here."
@@ -101,13 +195,13 @@ export default function LearningAnalytics() {
 
           {/* Pace + content mix + quiz performance */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <VelocityCard courses={courses} />
+            <VelocityCard courses={displayCourses} />
             <ContentMixCard mix={contentMix} />
-            <QuizPerformanceCard courses={courses} average={avgQuiz} />
+            <QuizPerformanceCard courses={displayCourses} average={avgQuiz} />
           </div>
 
           {/* Per-course breakdown */}
-          <CourseBreakdownTable courses={courses} />
+          <CourseBreakdownTable courses={displayCourses} />
         </>
       )}
     </div>
