@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Slider } from '@/components/ui/slider';
+import { env } from '@/lib/env';
 import { cn } from '@/lib/utils';
 
 /* Minimal typings for the bits of the YouTube IFrame API we use. */
@@ -129,6 +130,10 @@ const SKIP_SECONDS = 10;
 export const START_TIMEOUT_MS = 8000;
 /** How long a video may keep loading (buffering) before we blame the connection. */
 export const SLOW_LOAD_MS = 30000;
+/** How long controls and the paused overlay stay visible without pointer activity. */
+export const CONTROLS_IDLE_MS = 2000;
+/** Shorter fade-out delay once the pointer leaves the player frame. */
+export const CONTROLS_LEAVE_MS = 1000;
 const BUFFERING = 3;
 
 /**
@@ -178,6 +183,30 @@ export function clampSeek(
   return t;
 }
 
+export interface CaptionCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+const captionCache = new Map<string, CaptionCue[]>();
+
+/** In-memory playback preferences for this page session (cleared on page refresh). */
+let sessionRate = 1;
+let sessionQuality = 'auto';
+
+/** Resets in-memory playback preferences to defaults (used by tests). */
+export function resetSessionPreferences() {
+  sessionRate = 1;
+  sessionQuality = 'auto';
+}
+
+/** Returns up to two active caption lines for `time` (seconds). */
+export function activeCaptions(cues: readonly CaptionCue[], time: number): string[] {
+  const active = cues.filter((cue) => time >= cue.start && time < cue.end);
+  return active.slice(-2).map((cue) => cue.text);
+}
+
 /** 75 → "1:15", 3725 → "1:02:05". */
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -213,6 +242,7 @@ export function YouTubePlayer({
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -220,20 +250,40 @@ export function YouTubePlayer({
   callbacks.current = { onPlayingChange, onEnded };
   const furthestRef = useRef(start);
   const draggingRef = useRef(false);
+  const hoveringFrameRef = useRef(false);
+  const barHoveredRef = useRef(false);
+  const menuOpenRef = useRef(false);
+  const hideTimer = useRef(0);
 
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
+  const [ended, setEnded] = useState(false);
   const [current, setCurrent] = useState(start);
   const [furthest, setFurthest] = useState(start);
   const [clipEnd, setClipEnd] = useState(end > start ? end : start);
-  const [rate, setRate] = useState(1);
-  const [quality, setQuality] = useState('auto');
+  const [rate, setRate] = useState(() => sessionRate);
+  const [quality, setQuality] = useState(() => sessionQuality);
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const qualityRef = useRef(quality);
+  qualityRef.current = quality;
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [captions, setCaptions] = useState(false);
   const captionsRef = useRef(false);
   captionsRef.current = captions;
+  const [captionCues, setCaptionCues] = useState<CaptionCue[]>(() => captionCache.get(videoId) ?? []);
+  const hasCustomCaptionsRef = useRef(captionCues.length > 0);
+  hasCustomCaptionsRef.current = captionCues.length > 0;
+  const [controlsActive, setControlsActive] = useState(true);
+  const [barHovered, setBarHovered] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const [qualityOpen, setQualityOpen] = useState(false);
+  const menuOpen = speedOpen || qualityOpen;
+  menuOpenRef.current = menuOpen;
   const [problem, setProblem] = useState<string | null>(null);
   const [loadingSlowly, setLoadingSlowly] = useState(false);
   /** After a failure: lift the cover so YouTube's own message (and any sign-in or check) can be seen and used. */
@@ -243,6 +293,34 @@ export function YouTubePlayer({
   const playWhenReady = useRef(false);
   const stateRef = useRef(-1);
   const startTimer = useRef(0);
+
+  const isPinned = () => barHoveredRef.current || draggingRef.current || menuOpenRef.current;
+
+  const clearHideTimer = useCallback(() => {
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = 0;
+  }, []);
+
+  const scheduleHide = useCallback(
+    (delayMs = CONTROLS_IDLE_MS) => {
+      clearHideTimer();
+      if (isPinned()) return;
+      hideTimer.current = window.setTimeout(() => {
+        if (!isPinned()) setControlsActive(false);
+      }, delayMs);
+    },
+    [clearHideTimer],
+  );
+
+  const wakeControls = useCallback(
+    (delayMs = CONTROLS_IDLE_MS) => {
+      setControlsActive(true);
+      scheduleHide(delayMs);
+    },
+    [scheduleHide],
+  );
+  const wakeControlsRef = useRef(wakeControls);
+  wakeControlsRef.current = wakeControls;
 
   /**
    * Asks YouTube to play, then checks on it. Buffering means it is loading:
@@ -277,19 +355,26 @@ export function YouTubePlayer({
     furthestRef.current = start;
     setReady(false);
     setPlaying(false);
+    setHasPlayed(false);
+    setEnded(false);
     setCurrent(start);
     setFurthest(start);
     setProblem(null);
     setLoadingSlowly(false);
     setReveal(false);
-    setQuality('auto');
     setAvailableQualities([]);
+    setControlsActive(true);
+    clearHideTimer();
     stateRef.current = -1;
 
     void loadYouTubeApi().then((YT) => {
       if (cancelled || !hostRef.current) return;
       const mount = document.createElement('div');
       hostRef.current.replaceChildren(mount);
+      const applyPreferences = () => {
+        if (rateRef.current !== 1) player?.setPlaybackRate(rateRef.current);
+        if (qualityRef.current !== 'auto') player?.setPlaybackQuality?.(qualityRef.current);
+      };
       player = new YT.Player(mount, {
         videoId,
         // Whole seconds: YouTube's start and end take integers.
@@ -299,6 +384,7 @@ export function YouTubePlayer({
             setReady(true);
             const duration = player?.getDuration?.() ?? 0;
             setClipEnd(end > start ? end : Math.max(duration, start));
+            applyPreferences();
             if (playWhenReady.current) {
               playWhenReady.current = false;
               startPlayback.current();
@@ -310,16 +396,26 @@ export function YouTubePlayer({
             const isPlaying = e.data === YT.PlayerState.PLAYING;
             if (isPlaying) {
               window.clearTimeout(startTimer.current);
+              setHasPlayed(true);
+              setEnded(false);
               setProblem(null);
               setLoadingSlowly(false);
               setReveal(false);
+              applyPreferences();
               setAvailableQualities(player?.getAvailableQualityLevels?.() ?? []);
-              // YouTube may switch captions on by itself when playback starts.
-              if (!captionsRef.current) player?.unloadModule?.('captions');
+              // YouTube may switch captions on by itself when playback starts. Also keep
+              // native captions off once custom overlay cues are loaded so they don't double up.
+              if (!captionsRef.current || hasCustomCaptionsRef.current) player?.unloadModule?.('captions');
             }
             setPlaying(isPlaying);
+            if (isPlaying || e.data === YT.PlayerState.PAUSED) {
+              wakeControlsRef.current(hoveringFrameRef.current ? CONTROLS_IDLE_MS : CONTROLS_LEAVE_MS);
+            }
             callbacks.current.onPlayingChange?.(isPlaying);
-            if (e.data === YT.PlayerState.ENDED) callbacks.current.onEnded?.();
+            if (e.data === YT.PlayerState.ENDED) {
+              setEnded(true);
+              callbacks.current.onEnded?.();
+            }
           },
           onError: (e) => {
             window.clearTimeout(startTimer.current);
@@ -353,17 +449,64 @@ export function YouTubePlayer({
       player?.destroy();
       playerRef.current = null;
     };
-  }, [videoId, start, end, allowSeekForward, attempt]);
+  }, [videoId, start, end, allowSeekForward, attempt, clearHideTimer]);
 
   useEffect(() => {
     if (paused) playerRef.current?.pauseVideo?.();
   }, [paused]);
 
   useEffect(() => {
-    const onChange = () => setFullscreen(document.fullscreenElement === frameRef.current);
+    const onChange = () => {
+      const next = document.fullscreenElement === frameRef.current;
+      setFullscreen(next);
+      if (next) wakeControlsRef.current(CONTROLS_IDLE_MS);
+    };
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+
+  useEffect(() => {
+    if (barHovered || dragging || menuOpen) {
+      clearHideTimer();
+      return;
+    }
+    if (controlsActive) {
+      scheduleHide(hoveringFrameRef.current ? CONTROLS_IDLE_MS : CONTROLS_LEAVE_MS);
+    }
+  }, [barHovered, dragging, menuOpen, controlsActive, clearHideTimer, scheduleHide]);
+
+  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+
+  useEffect(() => {
+    const cached = captionCache.get(videoId);
+    setCaptionCues(cached ?? []);
+    if (!captions || (cached && cached.length > 0)) return;
+    if (typeof fetch !== 'function') return;
+
+    const controller = new AbortController();
+    void fetch(`${env.apiBaseUrl}/api/share-links/youtube/${encodeURIComponent(videoId)}/captions`, {
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return [];
+        const data = (await res.json()) as { cues?: CaptionCue[] };
+        return Array.isArray(data?.cues) ? data.cues : [];
+      })
+      .then((cues) => {
+        if (controller.signal.aborted || cues.length === 0) return;
+        captionCache.set(videoId, cues);
+        setCaptionCues(cues);
+      })
+      .catch(() => undefined);
+
+    return () => controller.abort();
+  }, [captions, videoId]);
+
+  useEffect(() => {
+    if (captions && captionCues.length > 0) {
+      playerRef.current?.unloadModule?.('captions');
+    }
+  }, [captions, captionCues.length]);
 
   const limits = { start, end: clipEnd, furthest, allowSeekForward };
   const seek = useCallback(
@@ -399,7 +542,7 @@ export function YouTubePlayer({
   const toggleCaptions = () => {
     const player = playerRef.current;
     if (!player) return;
-    if (captions) player.unloadModule?.('captions');
+    if (captions || hasCustomCaptionsRef.current) player.unloadModule?.('captions');
     else player.loadModule?.('captions');
     setCaptions(!captions);
   };
@@ -413,11 +556,15 @@ export function YouTubePlayer({
   };
 
   const changeRate = (value: number) => {
+    sessionRate = value;
+    rateRef.current = value;
     playerRef.current?.setPlaybackRate(value);
     setRate(value);
   };
 
   const changeQuality = (value: string) => {
+    sessionQuality = value;
+    qualityRef.current = value;
     playerRef.current?.setPlaybackQuality?.(value);
     setQuality(value);
   };
@@ -436,25 +583,54 @@ export function YouTubePlayer({
     else if (e.key === 'c') toggleCaptions();
     else if (e.key === 'f') toggleFullscreen();
     else return;
+    wakeControls(hoveringFrameRef.current ? CONTROLS_IDLE_MS : CONTROLS_LEAVE_MS);
     e.preventDefault();
   };
 
   const length = Math.max(clipEnd - start, 0);
   const qualities = qualityOptions(availableQualities);
   const canSkipForward = clampSeek(current + SKIP_SECONDS, limits) > current + 0.5;
+  // Cover the embed with the static thumbnail only before first play, after the
+  // video finishes (so YouTube's end-screen recommendations don't show), or on
+  // error. When paused mid-playback, keep the real video frame visible behind
+  // the shield and cropped iframe.
+  const showThumbnail = !hasPlayed || ended || Boolean(problem);
+  const isPausedFrame = hasPlayed && !playing && !ended && !problem && !loadingSlowly && !paused && !reveal;
+  const centerVisible = !isPausedFrame || controlsActive;
+  const barVisible = !fullscreen || !hasPlayed || ended || Boolean(problem) || reveal || paused || controlsActive || barHovered || dragging || menuOpen;
+  const currentCaptions = captions ? activeCaptions(captionCues, current) : [];
+
+  useEffect(() => {
+    if (fullscreen && !barVisible && barRef.current?.contains(document.activeElement)) {
+      frameRef.current?.focus({ preventScroll: true });
+    }
+  }, [fullscreen, barVisible]);
 
   return (
     <div
       ref={frameRef}
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onMouseEnter={() => {
+        hoveringFrameRef.current = true;
+        wakeControls(CONTROLS_IDLE_MS);
+      }}
+      onMouseMove={() => {
+        hoveringFrameRef.current = true;
+        wakeControls(CONTROLS_IDLE_MS);
+      }}
+      onMouseLeave={() => {
+        hoveringFrameRef.current = false;
+        scheduleHide(CONTROLS_LEAVE_MS);
+      }}
       aria-label="Video player"
       className={cn(
         'group/player overflow-hidden rounded-2xl bg-black outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        fullscreen && 'flex flex-col justify-center rounded-none',
+        fullscreen && 'relative flex flex-col items-center justify-center rounded-none',
+        fullscreen && !barVisible && 'cursor-none',
       )}
     >
-      <div className="relative aspect-video w-full overflow-hidden">
+      <div className={cn('relative aspect-video overflow-hidden', fullscreen ? 'w-[min(100%,calc(100vh*16/9))]' : 'w-full')}>
         <div
           ref={hostRef}
           className="absolute inset-x-0 [&_iframe]:size-full"
@@ -466,22 +642,28 @@ export function YouTubePlayer({
         {!reveal && (
           <div
             data-testid="player-shield"
-            className="absolute inset-0 z-10 cursor-pointer"
+            className={cn('absolute inset-0 z-10', fullscreen && !barVisible ? 'cursor-none' : 'cursor-pointer')}
             onClick={togglePlay}
             aria-hidden
           />
         )}
         {!playing && !reveal && (
-          // YouTube shows its title and links whenever the video isn't playing,
-          // so the thumbnail and our play button cover it then.
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center">
-            <img
-              src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}
-              alt=""
-              className="absolute inset-0 size-full object-cover"
-              draggable={false}
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+            {showThumbnail && (
+              <img
+                src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}
+                alt=""
+                className="absolute inset-0 size-full object-cover"
+                draggable={false}
+              />
+            )}
+            <div
+              className={cn(
+                'absolute inset-0 transition-opacity duration-300',
+                problem ? 'bg-black/70' : showThumbnail ? 'bg-black/30' : 'bg-black/15',
+                !centerVisible && 'opacity-0',
+              )}
             />
-            <div className={cn('absolute inset-0', problem ? 'bg-black/70' : 'bg-black/30')} />
             {problem && (
               <p role="alert" className="relative mx-6 mb-3 max-w-md text-center text-sm text-white">
                 {problem}
@@ -494,23 +676,47 @@ export function YouTubePlayer({
             )}
             <Button
               size="icon-lg"
-              className="relative size-16 rounded-full shadow-lg"
+              className={cn(
+                'relative size-16 rounded-full shadow-lg transition-opacity duration-300',
+                centerVisible ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
+              )}
               onClick={togglePlay}
               disabled={problem ? paused : !ready || paused}
+              tabIndex={centerVisible ? undefined : -1}
+              aria-hidden={centerVisible ? undefined : true}
               aria-label={problem ? 'Try again' : 'Play'}
             >
               {problem ? <RotateCwIcon className="size-7" aria-hidden /> : <PlayIcon className="size-7 fill-current" aria-hidden />}
             </Button>
             {problem && (
-              <Button variant="secondary" size="sm" className="relative mt-3" onClick={() => setReveal(true)}>
+              <Button variant="secondary" size="sm" className="pointer-events-auto relative mt-3" onClick={() => setReveal(true)}>
                 <EyeIcon aria-hidden /> Show YouTube’s message
               </Button>
             )}
           </div>
         )}
+        {captions && !reveal && !problem && currentCaptions.length > 0 && (
+          <div
+            data-testid="video-captions"
+            aria-live="off"
+            className={cn(
+              'pointer-events-none absolute inset-x-4 z-20 flex justify-center transition-[bottom] duration-300',
+              fullscreen && barVisible ? 'bottom-16' : 'bottom-3 sm:bottom-4',
+            )}
+          >
+            <p className="max-w-[90%] rounded-md bg-black/80 px-3 py-1.5 text-center text-sm leading-snug font-medium whitespace-pre-line text-white shadow-sm sm:text-base">
+              {currentCaptions.join('\n')}
+            </p>
+          </div>
+        )}
       </div>
       {reveal && problem && (
-        <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 text-sm text-card-foreground">
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 text-sm text-card-foreground',
+            fullscreen && 'absolute inset-x-0 top-0 z-30',
+          )}
+        >
           <p role="alert" className="min-w-0 flex-1">
             This is YouTube’s own player. Do what it asks (for example, sign in or confirm you’re not a bot), then try again.
           </p>
@@ -523,7 +729,26 @@ export function YouTubePlayer({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-2 bg-card px-2 py-2 text-card-foreground sm:flex-nowrap">
+      <div
+        ref={barRef}
+        data-testid="player-controls"
+        onMouseEnter={() => {
+          barHoveredRef.current = true;
+          setBarHovered(true);
+        }}
+        onMouseLeave={() => {
+          barHoveredRef.current = false;
+          setBarHovered(false);
+        }}
+        onFocusCapture={() => wakeControls()}
+        onKeyDownCapture={() => wakeControls()}
+        aria-hidden={fullscreen && !barVisible ? true : undefined}
+        className={cn(
+          'flex flex-wrap items-center gap-x-1 gap-y-2 bg-card px-2 py-2 text-card-foreground sm:flex-nowrap',
+          fullscreen && 'absolute inset-x-0 bottom-0 z-30 bg-card/95 backdrop-blur transition-[opacity,transform] duration-300',
+          fullscreen && !barVisible && 'pointer-events-none translate-y-2 opacity-0',
+        )}
+      >
         <Button variant="ghost" size="icon" onClick={togglePlay} disabled={!ready || (paused && !playing)} aria-label={playing ? 'Pause' : 'Play'}>
           {playing ? <PauseIcon aria-hidden /> : <PlayIcon aria-hidden />}
         </Button>
@@ -552,20 +777,22 @@ export function YouTubePlayer({
           disabled={!ready || length === 0}
           onValueChange={(v) => {
             draggingRef.current = true;
+            setDragging(true);
             const value = Array.isArray(v) ? v[0] : v;
             setCurrent(clampSeek(start + value, { ...limits, furthest: furthestRef.current }));
           }}
           onValueCommitted={(v) => {
             draggingRef.current = false;
+            setDragging(false);
             seek(start + (Array.isArray(v) ? v[0] : v));
           }}
         />
         <div className="ml-auto flex items-center gap-1">
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={setSpeedOpen}>
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="tabular-nums" aria-label="Playback speed" disabled={!ready} />}>
               {rate}×
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-28">
+            <DropdownMenuContent align="end" side={fullscreen ? 'top' : 'bottom'} container={fullscreen ? frameRef : undefined} className="w-28">
               <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => changeRate(Number(v))}>
                 {SPEEDS.map((s) => (
                   <DropdownMenuRadioItem key={s} value={String(s)} closeOnClick>
@@ -575,11 +802,11 @@ export function YouTubePlayer({
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={setQualityOpen}>
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="tabular-nums" aria-label="Video quality" disabled={!ready} />}>
               {qualities.find((q) => q.value === quality)?.label ?? 'Auto'}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-28">
+            <DropdownMenuContent align="end" side={fullscreen ? 'top' : 'bottom'} container={fullscreen ? frameRef : undefined} className="w-28">
               <DropdownMenuRadioGroup value={quality} onValueChange={changeQuality}>
                 {qualities.map((q) => (
                   <DropdownMenuRadioItem key={q.value} value={q.value} closeOnClick>
