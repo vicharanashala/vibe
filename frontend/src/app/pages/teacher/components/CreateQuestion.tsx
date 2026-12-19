@@ -54,6 +54,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
         type: 'SELECT_ONE_IN_LOT' as QuestionType,
         isParameterized: false,
         hint: '',
+        explanation_text: '',
         timeLimitSeconds: 60,
         options: [] as OptionWithSelection[],
         priority: 'LOW' as PRIORITIES,
@@ -237,6 +238,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
             type: 'SELECT_ONE_IN_LOT',
             isParameterized: false,
             hint: '',
+            explanation_text: '',
             timeLimitSeconds: 60,
             options: [],
             priority: 'LOW',
@@ -418,6 +420,9 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                             }))
                             : [],
                         hint: questionData.hint,
+                        ...(questionForm.explanation_text.trim()
+                            ? { explanation_text: questionForm.explanation_text.trim() }
+                            : {}),
                         timeLimitSeconds: questionData.timeLimitSeconds,
                         priority: questionData.priority
                     },
@@ -562,6 +567,17 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                                             placeholder="Enter a hint for students..."
                                             value={questionForm.hint}
                                             onChange={(e) => setQuestionForm(prev => ({ ...prev, hint: e.target.value }))}
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <Label htmlFor="explanationText" className='mb-3'>Explanation for Incorrect Answers (Optional)</Label>
+                                        <Textarea
+                                            id="explanationText"
+                                            placeholder="Explain why an incorrect answer is wrong (shown after submission if enabled)..."
+                                            value={questionForm.explanation_text}
+                                            onChange={(e) => setQuestionForm(prev => ({ ...prev, explanation_text: e.target.value }))}
+                                            className="min-h-[80px]"
                                         />
                                     </div>
 

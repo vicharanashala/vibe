@@ -19,6 +19,12 @@ import MathRenderer from "./math-renderer";
 import { bufferToHex } from '@/utils/helpers';
 import type { QuizQuestion, QuizProps, QuizRef, questionBankRef, QuestionRenderView, SubmitQuizResponse } from "@/types/quiz.types";
 import { preprocessMathContent, preprocessRemoveFromOptions } from '@/utils/utils';
+import {
+  findQuestionFeedback,
+  getIncorrectExplanation,
+  getInitialOpenQuestionIds,
+} from '@/utils/quizFeedback';
+import { QuizIncorrectExplanation } from './QuizIncorrectExplanation';
 import Loader from './Loader';
 import { Textarea } from './ui/textarea';
 import { error } from 'console';
@@ -86,7 +92,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
   // }>({ open: false, text: "" });
   // const [showExplanation, setShowExplanation] = useState(false)
   const [failedRedirectCountdown, setFailedRedirectCountdown] = useState<number | null>(null);
-  const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
+  const [openQuestionIds, setOpenQuestionIds] = useState<Record<string, boolean>>({});
   const [emptyQuizRedirectCountdown, setEmptyQuizRedirectCountdown] = useState<number | null>(null);
   const emptyQuizNextTimerRef = useRef<ReturnType<typeof window.setTimeout> | undefined>(undefined);
   const [finshingQuiz, setFinshingQuiz] = useState(false);
@@ -847,6 +853,13 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
         gradedAt: response.gradedAt ? new Date(response.gradedAt).toISOString() : undefined,
       };
       setSubmissionResults(formattedResponse);
+      setOpenQuestionIds(
+        getInitialOpenQuestionIds(
+          quizQuestions.map(q => q.id),
+          formattedResponse.overallFeedback,
+          showExplanationAfterSubmission,
+        ),
+      );
 
       // Update score from server response if available
       if (showScoreAfterSubmission && response.totalScore !== undefined) {
@@ -914,7 +927,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
       setQuizCompleted(false);
       setFinshingQuiz(false);
     }
-  }, [attemptId, convertAnswersToSaveFormat, submitQuiz, processedQuizId, showScoreAfterSubmission, quizQuestions, answers, handleStopItem, saveQuiz, onNext]);
+  }, [attemptId, convertAnswersToSaveFormat, submitQuiz, processedQuizId, showScoreAfterSubmission, showExplanationAfterSubmission, quizQuestions, answers, handleStopItem, saveQuiz, onNext]);
 
   const handleNextQuestion = useCallback(async () => {
     setTimeLeft(0);
@@ -1010,6 +1023,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
     setQuizQuestions([]);
     setAttemptId?.('');
     setSubmissionResults(null);
+    setOpenQuestionIds({});
     setShowHint(false);
     setTimeLeft(0);
     setIsEmptyQuiz(false);
@@ -1066,6 +1080,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
       setQuizQuestions([]);
       setAttemptId?.('');
       setSubmissionResults(null);
+      setOpenQuestionIds({});
       setShowHint(false);
       setTimeLeft(0);
       setIsEmptyQuiz(false);
@@ -1690,18 +1705,20 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
           {/* Question Details with scrollable container */}
           <div>
             <h3 className="text-xl font-semibold mb-4">Question Details</h3>
-            <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2">
+            <div className="space-y-3 max-h-[420px] overflow-y-auto pr-2">
               {quizQuestions.map((question, index) => {
                 const userAnswer = answers[question.id];
                 const hasAnswer = userAnswer !== undefined && userAnswer !== null && userAnswer !== '';
-                const questionFeedback = submissionResults?.overallFeedback?.find(
-                  feedback => {
-                    const fbId = typeof feedback.questionId === 'object' && feedback.questionId !== null && 'buffer' in feedback.questionId
-                      ? bufferToHex(feedback.questionId as any)
-                      : String(feedback.questionId);
-                    return fbId === question.id;
-                  }
+                const questionFeedback = findQuestionFeedback(
+                  submissionResults?.overallFeedback,
+                  question.id,
                 );
+                const incorrectExplanation = getIncorrectExplanation(
+                  questionFeedback,
+                  showExplanationAfterSubmission,
+                  quizCompleted,
+                );
+                const isQuestionOpen = !!openQuestionIds[question.id];
 
                 return (
                   <Card
@@ -1722,7 +1739,10 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                       <div
                         className="flex items-center justify-between cursor-pointer select-none"
                         onClick={() =>
-                          setOpenQuestionId(openQuestionId === question.id ? null : question.id)
+                          setOpenQuestionIds(prev => ({
+                            ...prev,
+                            [question.id]: !prev[question.id],
+                          }))
                         }
                       >
                         <div className="flex items-center justify-between">
@@ -1754,10 +1774,10 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                               : hasAnswer ? `+${question.points}` : '0'
                             }
                           </Badge>
-                          <ChevronDown className={`w-5 h-5 ml-5 transition-transform ${openQuestionId === question.id ? 'rotate-180' : ''}`} />
+                          <ChevronDown className={`w-5 h-5 ml-5 transition-transform ${isQuestionOpen ? 'rotate-180' : ''}`} />
                         </div>
                       </div>
-                      {openQuestionId === question.id && (<>
+                      {isQuestionOpen && (<>
                         <p className="text-sm text-muted-foreground my-3 ml-2">
                           <MathRenderer>
                             {preprocessMathContent(question.question)}
@@ -1780,11 +1800,15 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                             </p>
                           </div>
                         )}
-                        {/* Show explanation if enabled and available */}
+                        {/* Show static explanation for incorrect answers if enabled */}
+                        {incorrectExplanation && (
+                          <QuizIncorrectExplanation explanation={incorrectExplanation} />
+                        )}
+                        {/* Show grading feedback if enabled and available */}
                         {showExplanationAfterSubmission && questionFeedback?.answerFeedback && (
                           <div className="mt-3 p-2 bg-amber-50 dark:bg-amber-950/20 rounded">
                             <p className="text-sm font-medium text-amber-700 dark:text-amber-300">
-                              <strong>Explanation:</strong> {questionFeedback.answerFeedback}
+                              <strong>{incorrectExplanation ? 'Feedback:' : 'Explanation:'}</strong> {questionFeedback.answerFeedback}
                             </p>
                           </div>
                         )}

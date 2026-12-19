@@ -77,6 +77,15 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
     example: 'Good job! You answered correctly.',
   })
   answerFeedback?: string; // Optional feedback for the answer
+
+  @IsOptional()
+  @IsString()
+  @JSONSchema({
+    description: 'Static explanatory feedback for incorrect answers',
+    type: 'string',
+    example: 'Arrays store elements contiguously, so index lookup is O(1).',
+  })
+  explanation_text?: string;
 }
 
 // Request Schemas

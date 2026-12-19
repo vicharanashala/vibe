@@ -4,6 +4,7 @@ import {
   IDESAnswer,
   IQuestionAnswerFeedback,
 } from '#quizzes/interfaces/grading.js';
+import {resolveIncorrectExplanation} from '#quizzes/utils/index.js';
 import {ParameterMap} from '../tag-parser/tags/Tag.js';
 
 import {IGrader} from './interfaces/IGrader.js';
@@ -21,12 +22,21 @@ class DESQuestionGrader implements IGrader {
       this.question.solutionText,
     );
 
-    return {
+    const feedback: IQuestionAnswerFeedback = {
       questionId: this.question._id!,
       status: result.status,
       score: result.score,
       answerFeedback: result.feedback,
     };
+
+    if (result.status === 'INCORRECT') {
+      const explanationText = resolveIncorrectExplanation(this.question);
+      if (explanationText) {
+        feedback.explanation_text = explanationText;
+      }
+    }
+
+    return feedback;
   }
 
   /**
