@@ -1,13 +1,22 @@
-import { GLOBAL_TYPES } from '#root/types.js';
-import { ICourseRepository } from '#shared/database/interfaces/ICourseRepository.js';
-import { IItemRepository } from '#shared/database/interfaces/IItemRepository.js';
-import { IQuizItem, ItemType, IDetectorSettings } from '#shared/interfaces/models.js';
-import { instanceToPlain } from 'class-transformer';
-import { injectable, inject } from 'inversify';
-import { Collection, ClientSession, ObjectId } from 'mongodb';
-import { InternalServerError, NotFoundError, BadRequestError } from 'routing-controllers';
-import { MongoDatabase } from '../MongoDatabase.js';
-import { IQuestionBank } from '#root/shared/interfaces/quiz.js';
+import {GLOBAL_TYPES} from '#root/types.js';
+import {ICourseRepository} from '#shared/database/interfaces/ICourseRepository.js';
+import {IItemRepository} from '#shared/database/interfaces/IItemRepository.js';
+import {
+  IQuizItem,
+  ItemType,
+  IDetectorSettings,
+  resolveStrictMode,
+} from '#shared/interfaces/models.js';
+import {instanceToPlain} from 'class-transformer';
+import {injectable, inject} from 'inversify';
+import {Collection, ClientSession, ObjectId} from 'mongodb';
+import {
+  InternalServerError,
+  NotFoundError,
+  BadRequestError,
+} from 'routing-controllers';
+import {MongoDatabase} from '../MongoDatabase.js';
+import {IQuestionBank} from '#root/shared/interfaces/quiz.js';
 import {
   ItemsGroup,
   VideoItem,
@@ -222,6 +231,9 @@ export class ItemRepository implements IItemRepository {
           // on the next hide/reorder of any item in the section.
           ...(item.studyModeEnabled != null
             ? {studyModeEnabled: item.studyModeEnabled}
+            : {}),
+          ...(item.strictModeEnabled != null
+            ? {strictModeEnabled: item.strictModeEnabled}
             : {}),
           ...(item.isLocked != null ? {isLocked: item.isLocked} : {}),
           name: existingItem.name || 'Untitled',
@@ -787,8 +799,13 @@ export class ItemRepository implements IItemRepository {
     const allItemsPromises = version.modules.flatMap(module =>
       module.sections.map(section =>
         this.readItemsGroup(section.itemsGroupId.toString(), session)
-          .then(group =>
-            group.items.filter(item => !item.isHidden).length
+          .then(
+            group =>
+              group.items.filter(
+                item =>
+                  !item.isHidden &&
+                  resolveStrictMode(item, section, module).enabled,
+              ).length,
           )
           .catch(err =>
             err instanceof NotFoundError ? 0 : Promise.reject(err),
@@ -1215,13 +1232,29 @@ export class ItemRepository implements IItemRepository {
             },
           },
 
-          { $unwind: '$itemGroup' },
-          { $unwind: '$itemGroup.items' },
+          {$unwind: '$itemGroup'},
+          {$unwind: '$itemGroup.items'},
 
           {
             $match: {
-              'itemGroup.items.isHidden': { $ne: true },
-              'itemGroup.items.isDeleted': { $ne: true },
+              'itemGroup.items.isHidden': {$ne: true},
+              'itemGroup.items.isDeleted': {$ne: true},
+              $expr: {
+                $ne: [
+                  {
+                    $ifNull: [
+                      '$itemGroup.items.strictModeEnabled',
+                      {
+                        $ifNull: [
+                          '$modules.sections.strictModeEnabled',
+                          {$ifNull: ['$modules.strictModeEnabled', true]},
+                        ],
+                      },
+                    ],
+                  },
+                  false,
+                ],
+              },
             },
           },
 

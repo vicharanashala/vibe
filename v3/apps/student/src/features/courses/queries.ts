@@ -43,6 +43,8 @@ export interface CourseSection {
   isDeleted?: boolean;
   /** Own study-mode setting; absent/null inherits from the module. */
   studyModeEnabled?: boolean | null;
+  /** Own strict-mode setting; absent/null inherits from the module. */
+  strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the module. */
   isLocked?: boolean | null;
 }
@@ -56,6 +58,8 @@ export interface CourseModule {
   isDeleted?: boolean;
   /** Own study-mode setting; absent/null means study mode is allowed unless a section or item says otherwise. */
   studyModeEnabled?: boolean | null;
+  /** Own strict-mode setting; absent/null means included in strict mode unless a section or item says otherwise. */
+  strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null means open unless a section or lesson says otherwise. */
   isLocked?: boolean | null;
   sections: CourseSection[];
@@ -84,6 +88,8 @@ export interface SectionItem {
   isOptional?: boolean;
   /** Own study-mode setting; absent/null inherits from the section. */
   studyModeEnabled?: boolean | null;
+  /** Own strict-mode setting; absent/null inherits from the section. */
+  strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the section. */
   isLocked?: boolean | null;
 }

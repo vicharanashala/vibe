@@ -54,6 +54,8 @@ import {
   resolveProctoringDetectors,
   resolveStudyMode,
   IResolvedStudyMode,
+  resolveStrictMode,
+  IResolvedStrictMode,
   IModule,
 } from '#root/shared/index.js';
 import { USERS_TYPES } from '#root/modules/users/types.js';
@@ -573,12 +575,12 @@ export class ItemService extends BaseService {
    * then its section's, then its module's (see resolveStudyMode). Allowed
    * when the item can't be placed in the version, as with nothing set.
    */
-  private async _resolveItemStudyMode(
+  private async _resolveItemModes(
     courseVersion: {modules?: Module[] | IModule[]} | null | undefined,
     moduleId: string | undefined,
     sectionId: string | undefined,
     itemId: string,
-  ): Promise<IResolvedStudyMode> {
+  ): Promise<{studyMode: IResolvedStudyMode; strictMode: IResolvedStrictMode}> {
     const module = courseVersion?.modules?.find(
       m => m.moduleId?.toString() === moduleId,
     );
@@ -589,7 +591,10 @@ export class ItemService extends BaseService {
       ? await this.itemRepo.readItemsGroup(section.itemsGroupId.toString())
       : null;
     const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
-    return resolveStudyMode(ref, section, module);
+    return {
+      studyMode: resolveStudyMode(ref, section, module),
+      strictMode: resolveStrictMode(ref, section, module),
+    };
   }
 
   /**
@@ -646,7 +651,7 @@ export class ItemService extends BaseService {
 
     // Non-students do not require progress checks
     if (enrollment.role !== 'STUDENT') {
-      const studyMode = await this._resolveItemStudyMode(
+      const {studyMode, strictMode} = await this._resolveItemModes(
         await this.courseRepo.readVersion(versionId),
         moduleId,
         sectionId,
@@ -656,6 +661,7 @@ export class ItemService extends BaseService {
         ...item,
         _id: item._id.toString(),
         studyMode,
+        strictMode,
       };
     }
 
@@ -735,7 +741,7 @@ export class ItemService extends BaseService {
 
     // If linear progression is NOT enabled, allow normally
 
-    const studyMode = await this._resolveItemStudyMode(
+    const {studyMode, strictMode} = await this._resolveItemModes(
       courseVersion,
       moduleId,
       sectionId,
@@ -748,6 +754,7 @@ export class ItemService extends BaseService {
     // makes both web apps track that rewatch like a first viewing.
     const requiredRewatch =
       mode !== 'study' &&
+      strictMode.enabled &&
       linearProgressionEnabled &&
       isItemAlreadyCompleted &&
       item.type === ItemType.VIDEO &&
@@ -762,6 +769,7 @@ export class ItemService extends BaseService {
       isAlreadyWatched,
       proctoringDetectors: resolvedProctoringDetectors,
       studyMode,
+      strictMode,
     });
 
     // Study mode: free viewing that never touches progress. Checked before
@@ -782,6 +790,12 @@ export class ItemService extends BaseService {
         );
       }
       return response();
+    }
+
+    // Items removed from strict mode are open for exploration without linear
+    // gating and without triggering strict-mode progress tracking.
+    if (!strictMode.enabled) {
+      return response(true);
     }
 
     // If linear progression is disabled, allow immediately
@@ -1309,6 +1323,83 @@ export class ItemService extends BaseService {
         session,
       );
       return {itemId, studyModeEnabled};
+    });
+  }
+
+  /**
+   * Sets or clears this item's own strict-mode setting (`null` = inherit from
+   * its section/module). Stored on the item's ItemsGroup ref, like isHidden.
+   * Updates version item counts and enrolled students' strict progress.
+   */
+  public async updateItemStrictMode(
+    versionId: string,
+    itemId: string,
+    strictModeEnabled: boolean | null,
+  ): Promise<{itemId: string; strictModeEnabled: boolean | null}> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+        itemId,
+        session,
+      );
+      const version = itemsGroup
+        ? await this.courseRepo.readVersion(versionId, session)
+        : null;
+      const inVersion = version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === itemsGroup._id?.toString(),
+        ),
+      );
+      const ref = inVersion
+        ? itemsGroup.items.find(i => i._id?.toString() === itemId)
+        : undefined;
+      if (!ref || !version) {
+        throw new NotFoundError(
+          `Item ${itemId} not found in version ${versionId}.`,
+        );
+      }
+
+      if (strictModeEnabled === null) {
+        delete ref.strictModeEnabled;
+      } else {
+        ref.strictModeEnabled = strictModeEnabled;
+      }
+      await this.itemRepo.updateItemsGroup(
+        itemsGroup._id.toString(),
+        itemsGroup,
+        session,
+      );
+
+      const {totalItems, itemCounts} =
+        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+      version.totalItems = totalItems;
+      version.itemCounts = itemCounts;
+      version.updatedAt = new Date();
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const courseId = version.courseId.toString();
+      const enrollments = await this.enrollmentRepo.getByCourseVersion(
+        courseId,
+        versionId,
+        session,
+      );
+      await this.progressService.recomputeStrictEnrollmentProgress(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+
+      return {itemId, strictModeEnabled};
     });
   }
 
