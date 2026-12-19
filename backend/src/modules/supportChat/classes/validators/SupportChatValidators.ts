@@ -1,6 +1,7 @@
-import {Type} from 'class-transformer';
+import {Transform, Type} from 'class-transformer';
 import {
   IsArray,
+  IsObject,
   IsBoolean,
   IsDateString,
   IsEmail,
@@ -96,6 +97,60 @@ export class ChatMessageQuery {
   @IsMongoId()
   @JSONSchema({description: 'Cohort the learner belongs to.'})
   cohortId?: string;
+}
+
+/**
+ * Lesson chat carries the full lesson identity in the body (rather than
+ * reusing the support-chat query params) so the same object can be validated
+ * and forwarded to the lesson-chat service without any optional-id guessing.
+ */
+export class LessonChatContextDto {
+  @IsMongoId()
+  @JSONSchema({description: 'Course the lesson belongs to.'})
+  courseId!: string;
+
+  @IsMongoId()
+  @JSONSchema({description: 'Version of the course the lesson belongs to.'})
+  courseVersionId!: string;
+
+  @IsMongoId()
+  @JSONSchema({description: 'The lesson (item) the learner is viewing.'})
+  itemId!: string;
+
+  @IsOptional()
+  @IsMongoId()
+  @JSONSchema({description: 'Cohort the learner belongs to, when applicable.'})
+  cohortId?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  @JSONSchema({description: 'Module containing the lesson, when known.'})
+  moduleId?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  @JSONSchema({description: 'Section containing the lesson, when known.'})
+  sectionId?: string;
+}
+
+export class LessonChatBody {
+  @Transform(({value}) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @Length(3, 1000)
+  @JSONSchema({
+    description: 'The learner question about the current lesson (3-1000 characters).',
+    example: 'Can you explain the difference between a process and a thread?',
+  })
+  question!: string;
+
+  @IsObject()
+  @ValidateNested()
+  @Type(() => LessonChatContextDto)
+  @JSONSchema({
+    description: 'The lesson the question is about. Authorization is checked against these ids.',
+  })
+  context!: LessonChatContextDto;
 }
 
 export class ChatHistoryQuery {

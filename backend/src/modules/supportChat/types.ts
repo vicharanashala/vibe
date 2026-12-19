@@ -7,6 +7,7 @@ export const SUPPORT_CHAT_TYPES = {
   SupportQuestionRepo: Symbol.for('SupportQuestionRepository'),
   FAQRetrievalService: Symbol.for('FAQRetrievalService'),
   ChatService: Symbol.for('ChatService'),
+  LessonChatService: Symbol.for('LessonChatService'),
   AdminService: Symbol.for('AdminService'),
 };
 
@@ -136,6 +137,33 @@ export interface ChatMessageResponse {
   isEscalated: boolean;
   questionId: ObjectId;
   source?: string;
+}
+
+/**
+ * The lesson a learner is currently looking at. The lesson-chat endpoint takes
+ * these ids in the request body so a question can never be answered against a
+ * lesson the learner was not viewing (and, more importantly, is not allowed to
+ * view).
+ */
+export interface LessonChatContext {
+  courseId: string;
+  courseVersionId: string;
+  itemId: string;
+  cohortId?: string;
+  moduleId?: string;
+  sectionId?: string;
+}
+
+/**
+ * Answer returned by the lesson-aware AI companion. Deliberately has no
+ * question/history ids: lesson chat is stateless and is not written to the
+ * support-question queue.
+ */
+export interface LessonChatResponse {
+  response: string;
+  courseId: string;
+  courseVersionId: string;
+  itemId: string;
 }
 
 export interface EscalateQuestionRequest {
