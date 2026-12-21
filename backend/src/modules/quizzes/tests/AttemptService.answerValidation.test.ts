@@ -174,9 +174,11 @@ describe('AttemptService.save answer validation', () => {
   const save = (service: any, answers: any, isSkipped?: boolean) =>
     service.save(USER_ID, QUIZ_ID, ATTEMPT_ID, answers, undefined, isSkipped);
 
-  it('saves a partial set of the attempt\'s own answers', async () => {
+  it("saves a partial set of the attempt's own answers", async () => {
     const {service, attemptRepository} = makeService(attempt);
-    await expect(save(service, [answer(Q1), answer(PEER)])).resolves.toMatchObject({
+    await expect(
+      save(service, [answer(Q1), answer(PEER)]),
+    ).resolves.toMatchObject({
       status: 'saved',
     });
     expect(attemptRepository.update).toHaveBeenCalledOnce();
@@ -201,7 +203,9 @@ describe('AttemptService.save answer validation', () => {
   it('rejects an answer with no question ID', async () => {
     const {service} = makeService(attempt);
     await expect(
-      save(service, [{questionType: 'NUMERIC_ANSWER_TYPE', answer: {value: 1}}]),
+      save(service, [
+        {questionType: 'NUMERIC_ANSWER_TYPE', answer: {value: 1}},
+      ]),
     ).rejects.toBeInstanceOf(BadRequestError);
   });
 
