@@ -259,7 +259,7 @@ export interface RegradeSubmissionBody {
   totalMaxScore?: number;
   overallFeedback?: Array<{
     questionId: string | ObjectId;
-    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
     score: number;
     answerFeedback?: string;
   }>;
@@ -316,7 +316,7 @@ export interface SubmitAttemptResponse {
   totalMaxScore?: number;
   overallFeedback?: Array<{
     questionId: string | ObjectId;
-    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
     score: number;
     answerFeedback?: string;
   }>;
@@ -362,7 +362,7 @@ interface IGradingResult {
   totalMaxScore?: number;
   overallFeedback?: Array<{
     questionId: string | ObjectId;
-    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
     score: number;
     answerFeedback?: string;
   }>;

@@ -753,7 +753,12 @@ class QuizController {
       );
     }
 
-    await this.quizService.regradeSubmission(submissionId, quizId, body);
+    await this.quizService.regradeSubmission(
+      submissionId,
+      quizId,
+      body,
+      courseInfo,
+    );
   }
 
   @OpenAPI({

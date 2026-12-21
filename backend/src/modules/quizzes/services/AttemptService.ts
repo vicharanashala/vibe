@@ -387,13 +387,21 @@ class AttemptService extends BaseService {
         .map(qd => qd.questionId.toString()),
     );
 
-    // Calculate totalMaxScore from graded questions in the attempt only
+    // Descriptive (essay) questions are reviewed by an instructor, not graded
+    // automatically: they are left out of the score and of pass/fail.
+    const reviewQuestionIds = new Set<string>();
+
+    // Calculate totalMaxScore from automatically graded questions only
     for (const questionDetail of attempt.questionDetails) {
       if (questionDetail.source === 'STUDENT_GENERATED') continue;
       const question = await this.questionService.getById(
         questionDetail.questionId.toString(),
         true,
       );
+      if (question.type === 'DESCRIPTIVE') {
+        reviewQuestionIds.add(questionDetail.questionId.toString());
+        continue;
+      }
       totalMaxScore +=
         typeof question.points === 'number' && question.points > 0
           ? question.points
@@ -423,6 +431,7 @@ class AttemptService extends BaseService {
       ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
       const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
       feedbacks.push(res as IQuestionAnswerFeedback);
+      if (reviewQuestionIds.has(answer.questionId.toString())) continue;
       totalScore += feedback.score;
     }
 
@@ -449,17 +458,28 @@ class AttemptService extends BaseService {
       process.env.E2E_TESTING === 'true'?
       0 : quiz.details.passThreshold;
 
-    // If totalMaxScore is zero (e.g. quiz with only peer questions), treat as PASSED.
-    const passed =
-      totalMaxScore === 0 ||
-      totalScore / totalMaxScore >= effectivePassThreshold;
+    const pendingReview = reviewQuestionIds.size > 0;
+
+    // If totalMaxScore is zero (e.g. quiz with only peer questions), treat as
+    // PASSED - unless the quiz has descriptive questions, in which case
+    // nothing was graded automatically and the result waits for an instructor.
+    let gradingStatus: IGradingResult['gradingStatus'];
+    if (totalMaxScore === 0) {
+      gradingStatus = pendingReview ? 'PENDING' : 'PASSED';
+    } else {
+      gradingStatus =
+        totalScore / totalMaxScore >= effectivePassThreshold
+          ? 'PASSED'
+          : 'FAILED';
+    }
     const result: IGradingResult = {
-      gradingStatus: passed ? 'PASSED' : 'FAILED',
+      gradingStatus,
       overallFeedback: feedbacks,
       totalMaxScore,
       totalScore,
       gradedAt: new Date(),
       gradedBy: 'system',
+      ...(pendingReview ? {pendingReview: true} : {}),
     };
 
     return result;
@@ -809,7 +829,11 @@ class AttemptService extends BaseService {
     await this.submissionRepository.update(submissionId, { gradingResult });
 
     const isPassed = gradingResult.gradingStatus === "PASSED"
-    if (!isSkipped && (!isItemCompleted || isPassed)) {
+    // A PENDING result waits for an instructor's review (see
+    // QuizService.regradeSubmission): the learner is neither moved on nor
+    // sent back to the previous video.
+    const isPendingReview = gradingResult.gradingStatus === 'PENDING';
+    if (!isSkipped && !isPendingReview && (!isItemCompleted || isPassed)) {
       // Resolve the quiz's actual moduleId/sectionId rather than trusting
       // progress.currentModule/currentSection, which can be stale if the
       // student's cursor has drifted ahead via optimistic UI. Without this,

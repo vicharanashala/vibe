@@ -26,6 +26,8 @@ import {GetQuizSubmissionsQuery, QuestionBankRef} from '../classes/index.js';
 import {QuestionBankService} from './QuestionBankService.js';
 import {EnrollmentRepository, ICourseRepository} from '#root/shared/index.js';
 import {USERS_TYPES} from '#root/modules/users/types.js';
+import type {ProgressService} from '#root/modules/users/services/ProgressService.js';
+import type {ProgressRepository} from '#root/shared/database/providers/mongo/repositories/ProgressRepository.js';
 @injectable()
 class QuizService extends BaseService {
   constructor(
@@ -55,6 +57,12 @@ class QuizService extends BaseService {
 
     @inject(USERS_TYPES.EnrollmentRepo)
     private readonly enrollmentRepo: EnrollmentRepository,
+
+    @inject(QUIZZES_TYPES.ProgressService)
+    private readonly progressService?: ProgressService,
+
+    @inject(USERS_TYPES.ProgressRepo)
+    private readonly progressRepository?: ProgressRepository,
   ) {
     super(database);
   }
@@ -475,12 +483,17 @@ class QuizService extends BaseService {
       }
     });
   }
-  regradeSubmission(
+  async regradeSubmission(
     submissionId: string,
     quizId: string,
     gradingResult: Partial<IGradingResult>,
+    course?: {courseId: string; versionId: string},
   ): Promise<void> {
-    return this._withTransaction(async session => {
+    let reviewedSubmission:
+      | {userId: string; cohortId?: string; isPassed: boolean}
+      | undefined;
+
+    await this._withTransaction(async session => {
       const submission = await this.submissionRepo.getById(
         submissionId,
         quizId,
@@ -489,12 +502,15 @@ class QuizService extends BaseService {
       if (!submission) {
         throw new NotFoundError('Submission does not exist.');
       }
+      const previousStatus = submission.gradingResult?.gradingStatus;
       const filteredGradingResult = Object.fromEntries(
         Object.entries(gradingResult).filter(([_, v]) => v !== undefined),
       );
       submission.gradingResult = {
         ...submission.gradingResult,
         ...filteredGradingResult,
+        // An instructor's regrade is the review of any descriptive answers.
+        pendingReview: false,
       };
 
       submission.attemptId = new ObjectId(submission.attemptId);
@@ -509,8 +525,59 @@ class QuizService extends BaseService {
       if (!result) {
         throw new InternalServerError('Failed to regrade submission.');
       }
+
+      const newStatus = submission.gradingResult.gradingStatus;
+      if (
+        previousStatus === 'PENDING' &&
+        (newStatus === 'PASSED' || newStatus === 'FAILED')
+      ) {
+        reviewedSubmission = {
+          userId: submission.userId.toString(),
+          cohortId: submission.cohortId?.toString(),
+          isPassed: newStatus === 'PASSED',
+        };
+      }
     });
+
+    if (reviewedSubmission && course) {
+      await this._applyReviewedResultToProgress(
+        quizId,
+        course,
+        reviewedSubmission,
+      );
+    }
   }
+
+  /**
+   * A submission held for review (PENDING) left the learner on the quiz.
+   * Once an instructor decides it, move the learner on (PASSED) or back to
+   * the video before the quiz (FAILED), as an automatic result would have -
+   * but only if the learner is still on this quiz.
+   */
+  private async _applyReviewedResultToProgress(
+    quizId: string,
+    course: {courseId: string; versionId: string},
+    reviewed: {userId: string; cohortId?: string; isPassed: boolean},
+  ): Promise<void> {
+    if (!this.progressService || !this.progressRepository) return;
+    const progress = await this.progressRepository.findProgress(
+      reviewed.userId,
+      course.courseId,
+      course.versionId,
+      reviewed.cohortId,
+    );
+    if (!progress || progress.currentItem?.toString() !== quizId) return;
+    await this.progressService.handleQuizeProgressAfterSubmission(
+      reviewed.userId,
+      quizId,
+      course.courseId,
+      course.versionId,
+      reviewed.isPassed,
+      undefined,
+      reviewed.cohortId,
+    );
+  }
+
   addFeedbackToAnswer(
     submissionId: string,
     quizId: string,
