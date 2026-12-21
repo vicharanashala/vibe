@@ -27,7 +27,9 @@ import {
   CreateAttemptParams,
   CreateAttemptResponse,
   SaveAttemptParams,
-  QuestionAnswersBody,
+  StartAttemptBody,
+  SaveAttemptBody,
+  SubmitAttemptBody,
   SubmitAttemptParams,
   SubmitAttemptResponse,
   GetAttemptResponse,
@@ -35,7 +37,6 @@ import {
   SubmitFeedbackParams,
   SubmitFeedbackBody,
   ExportQuizAttemptsParams,
-  QuestionAnswersBodydto,
 } from '#quizzes/classes/validators/QuizValidator.js';
 import {QUIZZES_TYPES} from '#quizzes/types.js';
 import {IAttempt} from '#quizzes/interfaces/index.js';
@@ -46,6 +47,14 @@ import {Response, Request} from 'express';
 import {hideExplanationForStartAttempt} from '../utils/functions/hideExplanationForStartAttempt.js';
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
+
+// Attempt bodies are parsed as JSON (see @ContentType on each route) and
+// validated strictly: unknown properties are rejected, not silently dropped.
+const ATTEMPT_BODY_OPTIONS = {
+  required: false,
+  validate: {whitelist: true, forbidNonWhitelisted: true},
+  options: {limit: '1mb'},
+};
 
 @OpenAPI({
   tags: ['Quiz Attempts'],
@@ -83,8 +92,8 @@ class AttemptController {
   })
   async attempt(
     @Params() params: CreateAttemptParams,
+    @Body(ATTEMPT_BODY_OPTIONS) body: StartAttemptBody,
     @Ability(getAttemptAbility) {ability, user},
-    @Req() req: Request,
   ): Promise<CreateAttemptResponse> {
     const {quizId} = params;
     const userId = user._id.toString();
@@ -96,22 +105,7 @@ class AttemptController {
     //   throw new ForbiddenError(
     //     'You do not have permission to start this quiz attempt',
     //   );
-    //Id
-    const { cohortId } = await new Promise<{ cohortId?: string }>((resolve, reject) => {
-      let data = '';
-      req.on('data', chunk => {
-        data += chunk;
-      });
-      req.on('end', () => {
-        try {
-          const parsed = JSON.parse(data || '{}');
-          resolve({ cohortId: parsed.cohortId });
-        } catch (err) {
-          reject(err);
-        }
-      });
-      req.on('error', err => reject(err));
-    });
+    const cohortId = body?.cohortId;
 
     const attempt = await this.attemptService.attempt(userId, quizId, cohortId);
 
@@ -135,32 +129,15 @@ class AttemptController {
     statusCode: 404,
   })
   @Post('/:quizId/attempt/:attemptId/save')
+  @ContentType('application/json')
   async save(
-    @Req() req: Request,
-    @Res() res: Response,
     @Params() params: SaveAttemptParams,
-    // @Body() body: QuestionAnswersBody,
+    @Body({...ATTEMPT_BODY_OPTIONS, required: true}) body: SaveAttemptBody,
     @Ability(getAttemptAbility) {ability, user},
   ): Promise<{
     status: 'saved' | 'failed to save';
     message?: string;
   }> {
-    const body: QuestionAnswersBodydto = await new Promise(
-      (resolve, reject) => {
-        let data = '';
-        req.on('data', chunk => {
-          data += chunk;
-        });
-        req.on('end', () => {
-          try {
-            resolve(JSON.parse(data || '{}') as QuestionAnswersBodydto);
-          } catch (err) {
-            reject(err);
-          }
-        });
-        req.on('error', err => reject(err));
-      },
-    );
     const {quizId, attemptId} = params;
     const userId = user._id.toString();
     // Build subject context first
@@ -190,6 +167,7 @@ class AttemptController {
   })
   @Authorized()
   @Post('/:quizId/attempt/:attemptId/submit')
+  @ContentType('application/json')
   @HttpCode(200)
   @ResponseSchema(SubmitAttemptResponse, {
     description: 'Attempt submitted successfully',
@@ -204,29 +182,11 @@ class AttemptController {
     statusCode: 404,
   })
   async submit(
-    @Req() req: Request,
-    @Res() res: Response,
     @Params() params: SubmitAttemptParams,
-    // @Body() body: QuestionAnswersBody,
+    @Body({...ATTEMPT_BODY_OPTIONS, required: true}) body: SubmitAttemptBody,
     @Ability(getAttemptAbility) {ability, user},
   ): Promise<SubmitAttemptResponse> {
     const {quizId, attemptId} = params;
-    const body: QuestionAnswersBodydto = await new Promise(
-      (resolve, reject) => {
-        let data = '';
-        req.on('data', chunk => {
-          data += chunk;
-        });
-        req.on('end', () => {
-          try {
-            resolve(JSON.parse(data || '{}') as QuestionAnswersBodydto);
-          } catch (err) {
-            reject(err);
-          }
-        });
-        req.on('error', err => reject(err));
-      },
-    );
     const { isSkipped, answers, courseId, courseVersionId, watchItemId, cohortId, moduleId, sectionId } = body;
     const userId = user._id.toString();
     // Build subject context first
