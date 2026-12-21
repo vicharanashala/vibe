@@ -23,6 +23,11 @@ import {
   generateRandomParameterMap,
   getSelectedItemTexts,
 } from '#quizzes/utils/index.js';
+import {
+  MIN_ATTEMPTS_BEFORE_SKIP,
+  canSkipQuiz,
+  countDistinctAttempts,
+} from '#quizzes/utils/functions/quizSkipRules.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import {
   BaseService,
@@ -519,7 +524,12 @@ class AttemptService extends BaseService {
     userId: string | ObjectId,
     quizId: string,
     cohortId?: string
-  ): Promise<{ attemptId: string; questionRenderViews: IQuestionRenderView[] }> {
+  ): Promise<{
+    attemptId: string;
+    questionRenderViews: IQuestionRenderView[];
+    userAttempts?: number;
+    canSkip: boolean;
+  }> {
     // Before the transaction, so a refusal creates no metrics and uses no attempt.
     await this.contentLockService.assertOpenForUser(userId.toString(), quizId);
     await this.progressService.assertNoRewatchPending(
@@ -634,6 +644,7 @@ class AttemptService extends BaseService {
         attemptId,
         questionRenderViews,
         userAttempts: updatedMetrics?.attempts.length,
+        canSkip: canSkipQuiz(quiz, countDistinctAttempts(metrics.attempts)),
       };
     });
   }
@@ -1143,6 +1154,11 @@ class AttemptService extends BaseService {
       throw new BadRequestError('Quiz deadline has passed');
     }
 
+    // 3. A skip must meet the quiz's skip rules (submit() skips through here)
+    if (isSkipped) {
+      await this._assertSkipAllowed(quiz, userId, quizId, cohortId);
+    }
+
     /* -------------------- TRANSACTION (WRITE ONLY) -------------------- */
     try {
       await this._withTransaction(async session => {
@@ -1187,6 +1203,31 @@ class AttemptService extends BaseService {
         throw error;
       }
       throw new BadRequestError('Failed to save answers');
+    }
+  }
+
+  /**
+   * Refuse a skip unless the quiz allows skipping and the learner has made
+   * at least MIN_ATTEMPTS_BEFORE_SKIP attempts (the current one included).
+   */
+  private async _assertSkipAllowed(
+    quiz: QuizItem,
+    userId: string | ObjectId,
+    quizId: string,
+    cohortId?: string,
+  ): Promise<void> {
+    if (quiz.details?.allowSkip !== true) {
+      throw new ForbiddenError('This quiz cannot be skipped');
+    }
+    const metrics = await this.userQuizMetricsRepository.get(
+      userId,
+      quizId,
+      cohortId,
+    );
+    if (!canSkipQuiz(quiz, countDistinctAttempts(metrics?.attempts))) {
+      throw new ForbiddenError(
+        `This quiz can be skipped only after ${MIN_ATTEMPTS_BEFORE_SKIP} attempts`,
+      );
     }
   }
 
