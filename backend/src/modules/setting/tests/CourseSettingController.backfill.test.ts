@@ -116,6 +116,8 @@ describe('CourseSettingController — follow-up invite backfill', () => {
     await usersCollection.insertOne({
       _id,
       email,
+      // Unique index: users without one clash once the index is built.
+      firebaseUID: _id.toString(),
       firstName: faker.person.firstName().replace(/[^a-zA-Z]/g, ''),
       lastName: faker.person.lastName().replace(/[^a-zA-Z]/g, ''),
       roles: 'user',
