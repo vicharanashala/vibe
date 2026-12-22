@@ -483,5 +483,42 @@ describe('Strict mode (per-module/section/item opt-out)', () => {
         percentCompleted: 50,
       });
     }, 90000);
+
+    it('completes a non-linear course when an item removed from strict mode is left undone', async () => {
+      await seedCourse();
+      const item1 = await addBlog();
+      const optionalKnowledgeItem = await addBlog();
+      const item3 = await addBlog();
+      await putItem(optionalKnowledgeItem, false).expect(200);
+      await setLinearProgression(false);
+
+      const {token} = await enrollStudent();
+
+      // The student never opens the removed item.
+      await readLesson(item1, token).expect(201);
+      await completeBlog(item1, token);
+      await readLesson(item3, token).expect(201);
+      await completeBlog(item3, token);
+
+      expect(await getProgressPct(token)).toMatchObject({
+        totalItems: 2,
+        completedItems: 2,
+        percentCompleted: 100,
+        completed: true,
+      });
+    }, 90000);
   });
+
+  async function setLinearProgression(enabled: boolean) {
+    const url = `/setting/course-setting/${courseId}/${versionId}`;
+    const current = (await admin(request(app).get(url)).expect(ok(200))).body;
+    const settings = current.settings ?? current;
+    await admin(request(app).put(`${url}/proctoring`))
+      .send({
+        detectors: settings.proctors.detectors,
+        linearProgressionEnabled: enabled,
+        seekForwardEnabled: Boolean(settings.seekForwardEnabled),
+      })
+      .expect(ok(200));
+  }
 });
