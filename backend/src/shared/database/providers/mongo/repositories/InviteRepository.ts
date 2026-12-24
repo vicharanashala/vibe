@@ -6,6 +6,7 @@ import {InternalServerError} from 'routing-controllers';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {Invite} from '#root/modules/notifications/index.js';
 import {InviteType} from '#root/shared/interfaces/models.js';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 @injectable()
 export class InviteRepository {
@@ -13,16 +14,22 @@ export class InviteRepository {
 
   constructor(@inject(GLOBAL_TYPES.Database) private db: MongoDatabase) {}
 
+  private readonly ensureIndexes = indexesOnce('invites', () =>
+    Promise.all([
+      this.inviteCollection.createIndex({email: 1, inviteStatus: 1}),
+      this.inviteCollection.createIndex({
+        courseId: 1,
+        courseVersionId: 1,
+        createdAt: -1,
+      }),
+      this.inviteCollection.createIndex({courseVersionId: 1}),
+    ]),
+  );
+
   private async init() {
     this.inviteCollection = await this.db.getCollection<Invite>('invites');
 
-    this.inviteCollection.createIndex({email: 1, inviteStatus: 1});
-    this.inviteCollection.createIndex({
-      courseId: 1,
-      courseVersionId: 1,
-      createdAt: -1,
-    });
-    this.inviteCollection.createIndex({courseVersionId: 1});
+    void this.ensureIndexes();
   }
 
   async getDBClient(): Promise<MongoClient> {

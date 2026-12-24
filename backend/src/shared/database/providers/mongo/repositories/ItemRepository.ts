@@ -32,6 +32,7 @@ import { UpdateItemBody } from '#root/modules/courses/classes/index.js';
 import { QuestionBank } from '#root/modules/quizzes/classes/transformers/QuestionBank.js';
 import { CourseVersion } from '#courses/classes/transformers/CourseVersion.js';
 import { AuditTrails } from '#root/modules/auditTrails/classes/transformers/AuditTrails.js';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 @injectable()
 export class ItemRepository implements IItemRepository {
@@ -55,6 +56,10 @@ export class ItemRepository implements IItemRepository {
     private readonly courseRepo: ICourseRepository,
   ) { }
 
+  private readonly ensureIndexes = indexesOnce('items', () =>
+    this.itemsGroupCollection.createIndex({items: 1}),
+  );
+
   private async init() {
     this.itemsGroupCollection = await this.db.getCollection<ItemsGroup>(
       'itemsGroup',
@@ -72,7 +77,7 @@ export class ItemRepository implements IItemRepository {
       'reflection_items',
     );
 
-    this.itemsGroupCollection.createIndex({ items: 1 });
+    void this.ensureIndexes();
     this.questionBankCollection = await this.db.getCollection<IQuestionBank>(
       'questionBanks',
     );

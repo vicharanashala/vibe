@@ -3,6 +3,7 @@ import {IQuestionBank} from '#shared/interfaces/quiz.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {injectable, inject} from 'inversify';
 import {Collection, ClientSession, ObjectId} from 'mongodb';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 @injectable()
 class QuestionBankRepository {
@@ -14,14 +15,8 @@ class QuestionBankRepository {
     private db: MongoDatabase,
   ) {}
 
-  private async init() {
-    this.questionBankCollection = await this.db.getCollection<IQuestionBank>(
-      'questionBanks',
-    );
-
-    this.questionsCollection = await this.db.getCollection<any>('questions');
-
-    // High-priority indexes for read performance
+  // High-priority indexes for read performance
+  private readonly ensureIndexes = indexesOnce('question banks', async () => {
     await this.questionBankCollection.createIndex(
       {questions: 1},
       {name: 'questions_1', background: true},
@@ -30,6 +25,15 @@ class QuestionBankRepository {
       {courseVersionId: 1},
       {name: 'courseVersionId_1', background: true},
     );
+  });
+
+  private async init() {
+    this.questionBankCollection =
+      await this.db.getCollection<IQuestionBank>('questionBanks');
+
+    this.questionsCollection = await this.db.getCollection<any>('questions');
+
+    await this.ensureIndexes();
   }
 
   async create(

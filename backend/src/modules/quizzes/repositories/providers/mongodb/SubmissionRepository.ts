@@ -9,6 +9,7 @@ import {injectable, inject} from 'inversify';
 import {Collection, ClientSession, ObjectId} from 'mongodb';
 import {InternalServerError} from 'routing-controllers';
 import {GetQuizSubmissionsQuery} from '#root/modules/quizzes/classes/index.js';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 @injectable()
 class SubmissionRepository {
@@ -19,12 +20,8 @@ class SubmissionRepository {
     private db: MongoDatabase,
   ) {}
 
-  private async init() {
-    this.submissionResultCollection = await this.db.getCollection<ISubmission>(
-      'quiz_submission_results',
-    );
-
-    // High-priority indexes for read performance
+  // High-priority indexes for read performance
+  private readonly ensureIndexes = indexesOnce('quiz submissions', async () => {
     await this.submissionResultCollection.createIndex(
       {quizId: 1, userId: 1, attemptId: 1},
       {name: 'quizId_1_userId_1_attemptId_1', background: true},
@@ -33,6 +30,14 @@ class SubmissionRepository {
       {quizId: 1, 'gradingResult.gradingStatus': 1, submittedAt: -1},
       {name: 'quizId_1_gradingStatus_1_submittedAt_-1', background: true},
     );
+  });
+
+  private async init() {
+    this.submissionResultCollection = await this.db.getCollection<ISubmission>(
+      'quiz_submission_results',
+    );
+
+    await this.ensureIndexes();
   }
 
   async create(
