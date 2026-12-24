@@ -103,6 +103,58 @@ describe('green-track quiz', () => {
     await waitFor(() => expect(router.state.location.pathname.endsWith('/after-quiz')).toBe(true));
   });
 
+  it('continues in course order after retaking a passed quiz', async () => {
+    const list = (id: string, order: string) => ({ _id: id, type: 'BLOG', name: id, order, isCompleted: true });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === ITEM) return ok({ item: { ...fixtures.itemQuiz.item, isAlreadyWatched: true } });
+      if (p === CURRENT) return ok({ ...quizPath, item: { id: 'last', name: 'Last', type: 'BLOG' } });
+      if (p.endsWith('/sections/{sectionId}/items')) return ok([list('quiz-item', '1'), list('after-quiz', '2'), list('last', '3')]);
+      return get(p, ...rest);
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+    await screen.findByRole('heading', { name: 'Quiz passed' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(router.state.location.pathname.endsWith('/after-quiz')).toBe(true));
+  });
+
+  it('goes to the course page after passing the last quiz', async () => {
+    const list = (id: string, order: string) => ({ _id: id, type: 'BLOG', name: id, order, isCompleted: true });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === ITEM) return ok({ item: { ...fixtures.itemQuiz.item, isAlreadyWatched: false } });
+      // Finishing the course puts the saved place back on the first lesson.
+      if (p === CURRENT && api.POST.mock.calls.some(([path]) => path === SUBMIT)) return ok({ ...quizPath, item: { id: 'first', name: 'First', type: 'BLOG' } });
+      if (p.endsWith('/sections/{sectionId}/items')) {
+        const { sectionId } = (rest[0] as { params: { path: { sectionId: string } } }).params.path;
+        return ok(sectionId === quizPath.section.id ? [list('first', '1'), list('quiz-item', '2')] : []);
+      }
+      return get(p, ...rest);
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+    await screen.findByRole('heading', { name: 'Quiz passed' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/courses/${enrollment.courseId}/${enrollment.courseVersionId}`));
+  });
+
   it('offers a retry when the attempt fails', async () => {
     api.POST.mockImplementation(async (p: string) =>
       p === SUBMIT
