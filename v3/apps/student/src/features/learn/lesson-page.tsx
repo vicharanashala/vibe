@@ -682,7 +682,7 @@ function useProctoring(
             title: 'Face doesn’t match',
             message:
               // No way to replace the photo here: whoever is sitting there could save their own.
-              'We couldn’t confirm this is you. Make sure you’re well-lit and facing the camera. If it keeps happening, ask your teacher to reset your reference photo.',
+              'We couldn’t confirm this is you. Make sure you’re well-lit and facing the camera. If it keeps happening, ask a ViBe admin to reset your reference photo.',
           }
         : {
             title: 'Checking it’s you…',
