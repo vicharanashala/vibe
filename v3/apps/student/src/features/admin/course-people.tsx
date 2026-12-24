@@ -83,8 +83,10 @@ import {
 import {
   useCourseEnrollmentsPage,
   useInviteUser,
+  useStudioAccess,
   type PeopleSortBy,
 } from './queries';
+import { ResetFacePhoto } from './reset-face-photo';
 import { ErrorText, formatDate, RoleBadge } from './studio-ui';
 
 type RoleFilter = 'all' | 'STUDENT' | 'INSTRUCTOR';
@@ -106,6 +108,7 @@ export function CoursePeople({
   sort?: PeopleSort;
   onSortChange: (sort: PeopleSort) => void;
 }) {
+  const { isAdmin } = useStudioAccess();
   const [query, setQuery] = useState('');
   const [role, setRole] = useState<RoleFilter>('all');
   const [page, setPage] = useState(1);
@@ -298,6 +301,11 @@ export function CoursePeople({
                   >
                     Joined
                   </SortHead>
+                  {isAdmin && (
+                    <TableHead className="w-12 pr-4">
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -360,12 +368,23 @@ export function CoursePeople({
                     <TableCell className="hidden pr-4 text-right whitespace-nowrap text-muted-foreground sm:table-cell">
                       {formatDate(e.enrollmentDate)}
                     </TableCell>
+                    {isAdmin && (
+                      <TableCell className="pr-4 text-right">
+                        {e.role === 'STUDENT' && (
+                          <ResetFacePhoto
+                            courseId={courseId}
+                            versionId={versionId}
+                            student={e.user}
+                          />
+                        )}
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
                 {shown.length === 0 && (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={isAdmin ? 7 : 6}
                       className="py-8 text-center text-muted-foreground"
                     >
                       No one matches.

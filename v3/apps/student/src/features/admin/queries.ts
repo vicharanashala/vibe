@@ -760,6 +760,18 @@ export function useCourseEnrollmentsPage(
   });
 }
 
+/** Deletes a student's saved reference photo (it's per person, not per course). */
+export function useResetFacePhoto(courseId: string, versionId: string) {
+  return useMutation({
+    mutationFn: async (userId: string) =>
+      unwrap(
+        await api.POST('/api/users/{userId}/enrollments/courses/{courseId}/versions/{versionId}/reset-face', {
+          params: { path: { userId, courseId, versionId } },
+        }),
+      ),
+  });
+}
+
 /** Whole-course numbers for active students, worked out by the backend. */
 export function useCourseEnrollmentStats(courseId: string, versionId: string) {
   return useQuery({
