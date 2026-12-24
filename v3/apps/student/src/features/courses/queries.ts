@@ -243,8 +243,9 @@ export interface FaceReference {
  * `courseId`/`versionId` -- through `itemId`'s own override when supplied,
  * else the course-wide setting (resolveProctoringDetectors' precedence).
  */
-export function useFaceReference(courseId: string, versionId: string, itemId?: string) {
+export function useFaceReference(courseId: string, versionId: string, itemId?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: courseKeys.faceReference(courseId, versionId, itemId),
     queryFn: async () =>
       unwrap(
