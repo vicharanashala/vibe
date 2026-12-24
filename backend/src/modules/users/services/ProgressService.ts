@@ -2312,6 +2312,48 @@ class ProgressService extends BaseService {
     );
   }
   
+  /**
+   * Why a lesson may be skipped, decided from server-side records:
+   * - QUIZ_SKIPPED: the latest attempt was recorded as skipped
+   * - OPTIONAL: the item is marked optional
+   * - NO_ATTEMPTS_LEFT: handled as an ordinary quiz stop, so it still needs a
+   *   submission (the count drops when an attempt starts, not when it ends)
+   * Any other skip is refused.
+   */
+  private async resolveSkipReason(
+    item: Item,
+    userId: string,
+    itemId: string,
+    attemptId?: string,
+    cohortId?: string,
+  ): Promise<{
+    reason: 'QUIZ_SKIPPED' | 'OPTIONAL' | 'NO_ATTEMPTS_LEFT';
+    attemptId?: string;
+  }> {
+    const metrics =
+      item.type === 'QUIZ'
+        ? await this.userQuizMetricsRepository.get(userId, itemId, cohortId)
+        : null;
+
+    if (
+      metrics?.latestAttemptStatus === 'SKIPPED' &&
+      (!attemptId || metrics.latestAttemptId?.toString() === attemptId)
+    ) {
+      return {reason: 'QUIZ_SKIPPED', attemptId};
+    }
+
+    if (item.isOptional === true) return {reason: 'OPTIONAL', attemptId};
+
+    // -1 means unlimited attempts, so only 0 is "used up".
+    // The client may not know its attempt after a reload; use the latest one.
+    const lastAttemptId = attemptId ?? metrics?.latestAttemptId?.toString();
+    if (metrics?.remainingAttempts === 0 && lastAttemptId) {
+      return {reason: 'NO_ATTEMPTS_LEFT', attemptId: lastAttemptId};
+    }
+
+    throw new BadRequestError('This lesson cannot be skipped');
+  }
+
   private async validateProgressPositionOrPreviousCompleted(
     progress: IProgress,
     courseVersion: any,
@@ -2766,9 +2808,14 @@ class ProgressService extends BaseService {
      *
      * Skip strict validation for:
      * - QUIZ reattempt flows
-     * - skipped items
+     * - quizzes the server has recorded as skipped or out of attempts
+     *
+     * Optional items can be skipped, but only in sequence.
      */
-    if (item.type !== 'QUIZ' && !isSkipped) {
+    const skip = isSkipped
+      ? await this.resolveSkipReason(item, userId, itemId, attemptId, cohortId)
+      : null;
+    if (item.type !== 'QUIZ' || skip?.reason === 'OPTIONAL') {
       await this.validateProgressPositionOrPreviousCompleted(
         progress,
         courseVersion,
@@ -2954,11 +3001,14 @@ class ProgressService extends BaseService {
       // ----------------------------------------------------
       // 6. QUIZ-SPECIFIC LOGIC
       // ----------------------------------------------------
-      if (item.type === 'QUIZ' && !isSkipped) {
+      if (
+        item.type === 'QUIZ' &&
+        (!isSkipped || skip?.reason === 'NO_ATTEMPTS_LEFT')
+      ) {
         const quizOutcome = await this.resolveQuizProgressOutcome(
           userId,
           itemId,
-          attemptId,
+          skip?.attemptId ?? attemptId,
           cohortId,
           courseVersion,
           moduleId,
