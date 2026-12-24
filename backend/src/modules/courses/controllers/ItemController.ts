@@ -1183,7 +1183,7 @@ Accessible to:
     statusCode: 404,
   })
   async updateOptionalStatus(
-    @Params() params: VersionItemParams,
+    @Params() params: ItemProctoringParams,
     @Body() body: {isOptional: boolean},
     @Ability(getItemAbility) {ability, user},
     @Req() req: Request,
@@ -1197,7 +1197,12 @@ Accessible to:
       );
     }
 
-    const getItemBeforeUpdate = await this.itemService.readItem(user._id.toString(), versionId, itemId);
+    const result = await this.itemService.updateItemOptionalStatus(
+      versionId,
+      itemId,
+      body.isOptional,
+    );
+
     setAuditTrail(req, {
       category: AuditCategory.ITEM,
       action: AuditAction.ITEM_MAKE_OPTIONAL,
@@ -1210,7 +1215,7 @@ Accessible to:
       context: {
         courseVersionId: ObjectId.createFromHexString(versionId),
         itemId: ObjectId.createFromHexString(itemId),
-        itemType: getItemBeforeUpdate.type,
+        itemType: result.type,
       },
       changes: {
         before: {
@@ -1225,11 +1230,7 @@ Accessible to:
       },
     });
 
-    return await this.itemService.updateItemOptionalStatus(
-      versionId,
-      itemId,
-      body.isOptional,
-    );
+    return result;
   }
 
   @OpenAPI({
