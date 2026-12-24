@@ -151,13 +151,13 @@ export function useCompleteItem(r: LessonRef) {
           body: { watchItemId, itemId: r.itemId, moduleId: r.moduleId, sectionId: r.sectionId },
         }),
       ),
-    onSuccess: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['progress'] }),
-        queryClient.invalidateQueries({ queryKey: ['section-items'] }),
-        queryClient.invalidateQueries({ queryKey: ['enrollments'] }),
-        queryClient.invalidateQueries({ queryKey: learnKeys.item(r) }),
-      ]),
+    // Refreshed in the background: moving to the next lesson doesn't wait for them.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['progress'] });
+      void queryClient.invalidateQueries({ queryKey: ['section-items'] });
+      void queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+      void queryClient.invalidateQueries({ queryKey: learnKeys.item(r) });
+    },
   });
 }
 
