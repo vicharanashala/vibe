@@ -4099,6 +4099,86 @@ class ProgressService extends BaseService {
     );
   }
 
+  /**
+   * Refreshes the student's saved course percentage after they first pass a
+   * quiz. Other items do this in stopItem, but a quiz is completed when it is
+   * submitted, so the percentage used to stay one item short until the next
+   * lesson was finished, or for good when the quiz was the last item.
+   *
+   * Never throws: the quiz result is already saved, and a stale percentage
+   * must not make a passed quiz look like a failed submission.
+   */
+  async refreshPercentAfterQuizPass(
+    userId: string,
+    quizId: string,
+    courseId: string,
+    courseVersionId: string,
+    cohortId?: string,
+  ): Promise<void> {
+    try {
+      if (isGuruSetuProgressCourse(courseId, courseVersionId)) {
+        await this.updateEnrollmentProgressPercent(
+          userId,
+          courseId,
+          courseVersionId,
+          undefined,
+          false,
+          undefined,
+          undefined,
+          cohortId,
+        );
+        return;
+      }
+
+      const [enrollment, allItemIds, completedItems] = await Promise.all([
+        this.resolveEnrollment(userId, courseId, courseVersionId, cohortId),
+        this.getAllItemIds(courseVersionId),
+        this.progressRepository.getCompletedItems(
+          userId,
+          courseId,
+          courseVersionId,
+          cohortId,
+        ),
+      ]);
+      if (!enrollment) return;
+
+      const allItemIdSet = new Set(allItemIds);
+      const percentFor = (completed: string[]) =>
+        this.computeCourseProgressPercent(
+          completed,
+          allItemIdSet,
+          allItemIdSet.size,
+          courseVersionId,
+        );
+      const [before, now] = await Promise.all([
+        percentFor(completedItems.filter(id => id.toString() !== quizId)),
+        percentFor(completedItems),
+      ]);
+
+      await this.enrollmentRepo.updateProgressPercentById(
+        enrollment._id.toString(),
+        now.percentCompleted,
+        now.completedCourseItemsCount,
+        cohortId,
+      );
+
+      // stopItem offers the follow-up course when an item takes the student
+      // past the threshold. When that item is a quiz, it has to happen here:
+      // the next stopItem would find them already past it.
+      if (
+        before.percentCompleted < FOLLOW_UP_INVITE_THRESHOLD &&
+        now.percentCompleted >= FOLLOW_UP_INVITE_THRESHOLD
+      ) {
+        await this.triggerFollowUpInvite(userId, courseId, courseVersionId);
+      }
+    } catch (error) {
+      console.error(
+        `Failed to refresh progress percent for user ${userId} after passing quiz ${quizId}:`,
+        error,
+      );
+    }
+  }
+
   async handleQuizeProgressAfterSubmission(
     userId: string | ObjectId,
     quizId: string,
