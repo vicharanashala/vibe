@@ -194,7 +194,7 @@ describe('proctored lesson setup', () => {
     );
     renderApp(lessonUrl);
     const notice = within(await screen.findByRole('alertdialog', { name: 'Face doesn’t match' }));
-    expect(notice.getByText(/ask a ViBe admin to reset your reference photo/)).toBeInTheDocument();
+    expect(notice.getByText(/ask your teacher to reset your reference photo/)).toBeInTheDocument();
     expect(notice.queryByRole('button')).not.toBeInTheDocument();
   });
 
