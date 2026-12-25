@@ -36,9 +36,9 @@ import {FirebaseAuthService} from '#root/modules/auth/services/FirebaseAuthServi
 import {currentUserChecker} from '#root/shared/functions/currentUserChecker.js';
 import {UserRepository} from '#root/shared/database/providers/mongo/repositories/UserRepository.js';
 
-const COURSE_ROLES = ['INSTRUCTOR', 'MANAGER', 'TA', 'STAFF'];
+const TEACHING_ROLES = ['INSTRUCTOR', 'MANAGER', 'TA'];
 
-describe('Face photo: only a site-wide admin can remove it, real HTTP', () => {
+describe('Face photo: who can remove or replace it, real HTTP', () => {
   const App = Express();
   let app: any;
   let courseId: string;
@@ -110,27 +110,38 @@ describe('Face photo: only a site-wide admin can remove it, real HTTP', () => {
     } as any);
     tokenToUserId.set('admin', adminId);
 
+    [courseId, versionId] = await createCourse('Face Photo Course');
+
+    studentId = await enrolledUser('student', 'STUDENT');
+    for (const role of [...TEACHING_ROLES, 'STAFF']) {
+      await enrolledUser(role, role);
+    }
+
+    // Teaches another course, not this one.
+    const [thisCourse, thisVersion] = [courseId, versionId];
+    [courseId, versionId] = await createCourse('Another Course');
+    await enrolledUser('otherTeacher', 'MANAGER');
+    [courseId, versionId] = [thisCourse, thisVersion];
+  }, 120000);
+
+  async function createCourse(name: string): Promise<[string, string]> {
     const courseRes = await request(app)
       .post('/courses')
       .send({
-        name: 'Face Photo Admin Only Course',
+        name,
         description: 'Who may remove a saved face photo',
         versionName: 'Version 1',
         versionDescription: 'Initial version',
       })
       .set('Authorization', 'Bearer admin')
       .expect(201);
-    courseId = courseRes.body._id;
     const versionRes = await request(app)
-      .post(`/courses/${courseId}/versions`)
+      .post(`/courses/${courseRes.body._id}/versions`)
       .send({version: '1.0', description: 'v1'})
       .set('Authorization', 'Bearer admin')
       .expect(201);
-    versionId = versionRes.body._id;
-
-    studentId = await enrolledUser('student', 'STUDENT');
-    for (const role of COURSE_ROLES) await enrolledUser(role, role);
-  }, 120000);
+    return [courseRes.body._id, versionRes.body._id];
+  }
 
   /** A user with this role in the course, signed in with `token`. */
   async function enrolledUser(token: string, role: string) {
@@ -161,10 +172,10 @@ describe('Face photo: only a site-wide admin can remove it, real HTTP', () => {
         faceEmbedding,
       });
 
-  const resetPhoto = (token: string) =>
+  const resetPhoto = (token: string, userId = studentId) =>
     request(app)
       .post(
-        `/users/${studentId}/enrollments/courses/${courseId}/versions/${versionId}/reset-face`,
+        `/users/${userId}/enrollments/courses/${courseId}/versions/${versionId}/reset-face`,
       )
       .set('Authorization', `Bearer ${token}`);
 
@@ -179,19 +190,29 @@ describe('Face photo: only a site-wide admin can remove it, real HTTP', () => {
     await savePhoto(embedding).expect(200);
   });
 
-  it.each([...COURSE_ROLES, 'student'])(
-    '%s of the course cannot reset the photo',
+  it.each(['STAFF', 'student', 'otherTeacher'])(
+    '%s cannot reset the photo',
     async token => {
       await resetPhoto(token).expect(403);
       expect(await savedPhoto()).toEqual(embedding);
     },
   );
 
-  it('a site-wide admin can, and the student then saves a new one', async () => {
-    await resetPhoto('admin').expect(200);
-    expect(await savedPhoto()).toBeNull();
-    await savePhoto(friend).expect(200);
-    expect(await savedPhoto()).toEqual(friend);
+  it.each([...TEACHING_ROLES, 'admin'])(
+    '%s can, and the student then saves a new one',
+    async token => {
+      await resetPhoto(token).expect(200);
+      expect(await savedPhoto()).toBeNull();
+      await savePhoto(embedding).expect(200);
+      expect(await savedPhoto()).toEqual(embedding);
+    },
+  );
+
+  it.each(TEACHING_ROLES)('%s cannot reset their own photo', async token => {
+    const own = tokenToUserId.get(token);
+    await userRepo.edit(own, {faceEmbedding: embedding});
+    await resetPhoto(token, own).expect(403);
+    expect((await userRepo.findById(own)).faceEmbedding).toEqual(embedding);
   });
 
   it('two first photos at once: only one is saved', async () => {

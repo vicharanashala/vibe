@@ -49,10 +49,10 @@ describe('Reset face photo', () => {
     expect(students.length).toBeLessThan(studio.enrollments.enrollments.length);
   });
 
-  it('isn’t shown to an instructor', async () => {
+  it('is there for a teacher of the course too', async () => {
     signInTeacher();
     renderApp(people);
-    await screen.findByText(student.user.email);
-    expect(screen.queryByRole('button', { name: /Reset face photo/ })).not.toBeInTheDocument();
+    const row = (await screen.findByText(student.user.email)).closest('tr')!;
+    expect(within(row).getByRole('button', { name: /Reset face photo/ })).toBeInTheDocument();
   });
 });

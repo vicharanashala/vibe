@@ -215,7 +215,7 @@ export class UserController {
   @OpenAPI({
     summary: 'Set the current user face reference',
     description:
-      'Stores a profile image and 128-length face embedding on the current user. Used when a student adds their face after initial signup. A saved photo cannot be replaced until an admin resets it.',
+      'Stores a profile image and 128-length face embedding on the current user. Used when a student adds their face after initial signup. A saved photo cannot be replaced until it is reset.',
   })
   @Authorized()
   @Patch('/me/face-reference')

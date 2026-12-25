@@ -49,7 +49,6 @@ import { toast } from "sonner"
 import { useCourseStore } from "@/store/course-store"
 import type { EnrolledUser, EnrollmentDetails } from "@/types/course.types"
 import { useAuthStore } from "@/store/auth-store"
-import { useIsSiteAdmin } from "@/hooks/use-is-site-admin"
 import { EnrollmentRole } from "@/types/invite.types"
 import { generateExcel, generateStudentContactsExcel, generateStudentRegistrationDetailsCsv, type ExcelExportOptions, type StudentRegistrationDetailData } from "@/lib/excel-export"
 import {
@@ -3223,7 +3222,6 @@ function EnrollmentsTable({
   courseId
 }: EnrollmentsTableProps) {
   const isInactiveTab = enrollmentTab === "INACTIVE"
-  const isSiteAdmin = useIsSiteAdmin()
 
   console.log(studentEnrollments)
 
@@ -3827,8 +3825,8 @@ function EnrollmentsTable({
                             </Button>
                           )}
 
-                          {/* Reset Face button - site-wide admin only, Active tab only */}
-                          {isSiteAdmin && !isInactiveTab && enrollment.user?.faceEmbedding && enrollment.user.faceEmbedding.length > 0 && (
+                          {/* Reset Face button - Active tab only */}
+                          {!isInactiveTab && enrollment.user?.faceEmbedding && enrollment.user.faceEmbedding.length > 0 && (
                             <Button
                               variant="ghost"
                               size="sm"

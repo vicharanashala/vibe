@@ -541,7 +541,7 @@ export class EnrollmentController {
   @OpenAPI({
     summary: 'Reset face reference for a student',
     description:
-      'Removes the faceEmbedding and profileImage from the user document, allowing the student to re-register their face. Only a site-wide admin may call this.',
+      'Removes the faceEmbedding and profileImage from the user document, allowing the student to re-register their face. For site-wide admins, and for managers, instructors and TAs of the course. Only a site-wide admin may reset their own.',
   })
   @Authorized()
   @Post('/:userId/enrollments/courses/:courseId/versions/:versionId/reset-face')
@@ -549,17 +549,21 @@ export class EnrollmentController {
   @HttpCode(200)
   async resetFaceReference(
     @Params() params: EnrollmentParams,
-    @Ability(getEnrollmentAbility) {user},
+    @Ability(getEnrollmentAbility) {ability, user},
     @Req() req: Request,
   ): Promise<{message: string}> {
     const {userId, courseId, versionId} = params;
 
-    // The photo is what the face check compares against, in every course, so
-    // no course role (manager, instructor, TA...) may remove it.
-    if (normalizeGlobalRole(user.roles) !== 'admin') {
-      throw new ForbiddenError('Only an admin can reset a face photo');
+    // The face check compares against this photo in every course. Someone who
+    // could clear their own could save another person's face instead.
+    if (
+      userId === user._id.toString() &&
+      normalizeGlobalRole(user.roles) !== 'admin'
+    ) {
+      throw new ForbiddenError('You cannot reset your own face photo');
     }
 
+    // Fetch enrollment to get the role for permission checking
     const enrollmentData = await this.enrollmentService.findAnyEnrollment(
       userId,
       courseId,
@@ -567,6 +571,17 @@ export class EnrollmentController {
     );
     if (!enrollmentData) {
       throw new NotFoundError('Enrollment not found');
+    }
+
+    const enrollmentResource = subject('Enrollment', {
+      courseId,
+      versionId,
+      role: enrollmentData.role,
+    });
+    if (!ability.can(EnrollmentActions.Modify, enrollmentResource)) {
+      throw new ForbiddenError(
+        'You do not have permission to reset face reference for this student',
+      );
     }
 
     await this.userService.updateFaceReference(userId, null, null);
