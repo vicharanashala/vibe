@@ -2,13 +2,17 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import {
+  activeCaptions,
   clampSeek,
+  CONTROLS_IDLE_MS,
+  CONTROLS_LEAVE_MS,
   CROP_PX,
   formatTime,
   NO_START_MESSAGE,
   OFFLINE_MESSAGE,
   PLAYER_VARS,
   qualityOptions,
+  resetSessionPreferences,
   SLOW_LOAD_MESSAGE,
   YouTubePlayer,
   youTubeErrorMessage,
@@ -55,6 +59,7 @@ function installFakeYouTube() {
     },
     playing: () => act(() => events.onStateChange?.({ data: 1 })),
     pausedEvent: () => act(() => events.onStateChange?.({ data: 2 })),
+    endedEvent: () => act(() => events.onStateChange?.({ data: 0 })),
     buffering: () => act(() => events.onStateChange?.({ data: 3 })),
     created: () => (window.YT!.Player as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
     error: (code: number) => act(() => events.onError?.({ data: code })),
@@ -63,6 +68,7 @@ function installFakeYouTube() {
 
 afterEach(() => {
   delete window.YT;
+  resetSessionPreferences();
 });
 
 describe('clampSeek', () => {
@@ -317,13 +323,18 @@ describe('YouTubePlayer', () => {
   it('keeps subtitles off by default and toggles them with the CC button', async () => {
     const yt = installFakeYouTube();
     const user = userEvent.setup();
-    render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    const { container } = render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
     await yt.ready();
+    const host = container.querySelector('[style*="top"]') as HTMLElement;
     expect(yt.vars()).toMatchObject({ cc_load_policy: 0 });
+    expect(host.style.top).toBe(`-${CROP_PX}px`);
     await yt.playing();
     expect(yt.player.unloadModule).toHaveBeenCalledWith('captions');
     await user.click(screen.getByRole('button', { name: 'Turn subtitles on' }));
     expect(yt.player.loadModule).toHaveBeenCalledWith('captions');
+    // Keeps the vertical crop so YouTube's bottom overlay tiles stay hidden.
+    expect(host.style.top).toBe(`-${CROP_PX}px`);
+    expect(host.style.bottom).toBe(`-${CROP_PX}px`);
     // Starting playback again doesn't switch them back off.
     yt.player.unloadModule.mockClear();
     await yt.pausedEvent();
@@ -331,6 +342,48 @@ describe('YouTubePlayer', () => {
     expect(yt.player.unloadModule).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Turn subtitles off' }));
     expect(yt.player.unloadModule).toHaveBeenCalledWith('captions');
+  });
+
+  it('renders fetched captions inside the cropped viewport without uncovering YouTube tiles', async () => {
+    expect(
+      activeCaptions(
+        [
+          { start: 0, end: 5, text: 'first' },
+          { start: 2, end: 6, text: 'second' },
+          { start: 3, end: 7, text: 'third' },
+        ],
+        4,
+      ),
+    ).toEqual(['second', 'third']);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        cues: [{ start: 0, end: 15, text: 'possible technique to solve the problem' }],
+      }),
+    } as Response);
+
+    try {
+      const yt = installFakeYouTube();
+      const user = userEvent.setup();
+      const { container } = render(<YouTubePlayer videoId="M7lc1UVf-VE" start={0} end={300} allowSeekForward />);
+      await yt.ready();
+      yt.state.time = 4;
+      await yt.playing();
+
+      await user.click(screen.getByRole('button', { name: 'Turn subtitles on' }));
+      expect(await screen.findByTestId('video-captions')).toHaveTextContent('possible technique to solve the problem');
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/share-links/youtube/M7lc1UVf-VE/captions'),
+        expect.any(Object),
+      );
+      const host = container.querySelector('[style*="top"]') as HTMLElement;
+      expect(host.style.top).toBe(`-${CROP_PX}px`);
+      expect(host.style.bottom).toBe(`-${CROP_PX}px`);
+      expect(yt.player.unloadModule).toHaveBeenCalledWith('captions');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('crops YouTube’s title row and logo off the top and bottom of the embed', async () => {
@@ -341,5 +394,190 @@ describe('YouTubePlayer', () => {
     expect(host.style.top).toBe(`-${CROP_PX}px`);
     expect(host.style.bottom).toBe(`-${CROP_PX}px`);
     expect(host.parentElement).toHaveClass('overflow-hidden');
+  });
+
+  it('shows the thumbnail only before first play, on end, or on error — leaving the paused frame visible', async () => {
+    const yt = installFakeYouTube();
+    const { container } = render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt.ready();
+
+    const thumbnail = () => container.querySelector('img[src*="i.ytimg.com"]');
+    expect(thumbnail()).toBeInTheDocument();
+
+    // Playing hides the overlay and thumbnail.
+    await yt.playing();
+    expect(thumbnail()).not.toBeInTheDocument();
+
+    // Pausing mid-video keeps the play button and shield, without covering the paused frame with the thumbnail.
+    await yt.pausedEvent();
+    expect(thumbnail()).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2);
+
+    // Clicking the paused video area resumes playback via the shield.
+    fireEvent.click(screen.getByTestId('player-shield'));
+    expect(yt.player.playVideo).toHaveBeenCalledTimes(1);
+
+    // Reaching the end restores the thumbnail to cover YouTube's end screen.
+    await yt.playing();
+    await yt.endedEvent();
+    expect(thumbnail()).toBeInTheDocument();
+
+    // Replaying hides the thumbnail again; an error restores it.
+    await yt.playing();
+    expect(thumbnail()).not.toBeInTheDocument();
+    await yt.pausedEvent();
+    await yt.error(5);
+    expect(thumbnail()).toBeInTheDocument();
+  });
+
+  it('hides the paused center button when not hovering and shows it again on pointer movement', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const yt = installFakeYouTube();
+      render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+      await yt.ready();
+      await yt.playing();
+
+      const player = screen.getByLabelText('Video player');
+      fireEvent.mouseEnter(player);
+      await yt.pausedEvent();
+      expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2);
+
+      // Leaving the player hides the center overlay button after CONTROLS_LEAVE_MS.
+      fireEvent.mouseLeave(player);
+      await act(() => vi.advanceTimersByTimeAsync(CONTROLS_LEAVE_MS + 50));
+      expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(1);
+
+      // Hovering / moving the mouse over the paused player reveals the center button again.
+      fireEvent.mouseMove(player);
+      expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2);
+
+      // Sitting idle without movement also hides it after CONTROLS_IDLE_MS.
+      await act(() => vi.advanceTimersByTimeAsync(CONTROLS_IDLE_MS + 50));
+      expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the bottom control bar in fullscreen when mouse hover is absent, and keeps it while hovered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const originalFs = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    let fsElement: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fsElement,
+    });
+
+    try {
+      const yt = installFakeYouTube();
+      render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+      await yt.ready();
+      await yt.playing();
+
+      const player = screen.getByLabelText('Video player');
+      const controls = screen.getByTestId('player-controls');
+
+      // Simulate entering fullscreen on the player container.
+      fsElement = player;
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      expect(controls).not.toHaveClass('opacity-0');
+
+      // No pointer activity in fullscreen hides the bottom control bar after CONTROLS_IDLE_MS.
+      await act(() => vi.advanceTimersByTimeAsync(CONTROLS_IDLE_MS + 50));
+      expect(controls).toHaveClass('opacity-0', 'pointer-events-none');
+      expect(controls).toHaveAttribute('aria-hidden', 'true');
+
+      // Moving the mouse brings the control bar back; hovering the bar keeps it visible.
+      fireEvent.mouseMove(player);
+      expect(controls).not.toHaveClass('opacity-0');
+      fireEvent.mouseEnter(controls);
+      await act(() => vi.advanceTimersByTimeAsync(CONTROLS_IDLE_MS + 500));
+      expect(controls).not.toHaveClass('opacity-0');
+
+      // Leaving the bar allows it to auto-hide again.
+      fireEvent.mouseLeave(controls);
+      await act(() => vi.advanceTimersByTimeAsync(CONTROLS_IDLE_MS + 50));
+      expect(controls).toHaveClass('opacity-0', 'pointer-events-none');
+    } finally {
+      if (originalFs) Object.defineProperty(document, 'fullscreenElement', originalFs);
+      else delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      vi.useRealTimers();
+    }
+  });
+
+  it('portals speed and quality menus inside the fullscreen player so they remain visible above the bar', async () => {
+    const originalFs = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    let fsElement: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fsElement,
+    });
+
+    try {
+      const yt = installFakeYouTube();
+      const user = userEvent.setup();
+      render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+      await yt.ready();
+      const player = screen.getByLabelText('Video player');
+
+      fsElement = player;
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Playback speed' }));
+      const speedOption = await screen.findByRole('menuitemradio', { name: '1.5×' });
+      expect(player.contains(speedOption)).toBe(true);
+      await user.keyboard('{Escape}');
+
+      await user.click(screen.getByRole('button', { name: 'Video quality' }));
+      const qualityOption = await screen.findByRole('menuitemradio', { name: '720p' });
+      expect(player.contains(qualityOption)).toBe(true);
+    } finally {
+      if (originalFs) Object.defineProperty(document, 'fullscreenElement', originalFs);
+      else delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+    }
+  });
+
+  it('keeps chosen speed and quality across subsequent videos in the session', async () => {
+    const yt1 = installFakeYouTube();
+    const user = userEvent.setup();
+    const { rerender, unmount } = render(<YouTubePlayer videoId="QJNwK2uJyGs" start={0} end={300} allowSeekForward />);
+    await yt1.ready();
+
+    await user.click(screen.getByRole('button', { name: 'Playback speed' }));
+    const speedOption = await screen.findByRole('menuitemradio', { name: '1.5×' });
+    speedOption.focus();
+    await user.keyboard('{Enter}');
+
+    await user.click(screen.getByRole('button', { name: 'Video quality' }));
+    const qualityOption = await screen.findByRole('menuitemradio', { name: '720p' });
+    qualityOption.focus();
+    await user.keyboard('{Enter}');
+
+    // Switching videoId on the same mounted player keeps speed & quality.
+    const yt2 = installFakeYouTube();
+    rerender(<YouTubePlayer videoId="M7lc1UVf-VE" start={0} end={200} allowSeekForward />);
+    await yt2.ready();
+    expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1.5×');
+    expect(screen.getByRole('button', { name: 'Video quality' })).toHaveTextContent('720p');
+    expect(yt2.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt2.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
+    await yt2.playing();
+    expect(yt2.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt2.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
+
+    // Remounting for the next lesson in the same session also restores speed & quality.
+    unmount();
+    const yt3 = installFakeYouTube();
+    render(<YouTubePlayer videoId="dQw4w9WgXcQ" start={0} end={180} allowSeekForward />);
+    await yt3.ready();
+    expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1.5×');
+    expect(screen.getByRole('button', { name: 'Video quality' })).toHaveTextContent('720p');
+    expect(yt3.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
+    expect(yt3.player.setPlaybackQuality).toHaveBeenCalledWith('hd720');
   });
 });

@@ -17,6 +17,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TrashIcon,
   VideoIcon,
@@ -65,6 +66,7 @@ import {
   useDeleteModule,
   useDeleteSection,
   useSetContentLock,
+  useSetStrictMode,
   useSetStudyMode,
   useUpdateModule,
   useUpdateSection,
@@ -307,6 +309,7 @@ function ModuleBlock({
             Module {String(index + 1).padStart(2, '0')}
             {module.isHidden && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-muted-foreground normal-case">Hidden</span>}
             <StudyModeBadge node={module} parents={[]} className="ml-2 normal-case" />
+            <StrictModeBadge node={module} parents={[]} className="ml-2 normal-case" />
             <LockBadge node={module} parents={[]} className="ml-2 normal-case" />
           </p>
           <h3 className="mt-0.5 font-aleo text-lg leading-snug break-words">{module.name}</h3>
@@ -321,6 +324,7 @@ function ModuleBlock({
           arrange={{ step, isFirst, isLast, insert: onInsert, noun: 'module', lockedReason }}
           onDelete={() => setDeleting(true)}
           studyMode={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
+          strictMode={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
           contentLock={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
         />
       </div>
@@ -448,6 +452,7 @@ function SectionBlock({
           {section.name}
           {section.isHidden && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">Hidden</span>}
           <StudyModeBadge node={section} parents={[module]} className="ml-2" />
+          <StrictModeBadge node={section} parents={[module]} className="ml-2" />
           <LockBadge node={section} parents={[module]} className="ml-2" />
         </p>
         <InsertButton label={`Add a section below ${section.name}`} onClick={() => onInsert('below')} />
@@ -457,6 +462,7 @@ function SectionBlock({
           arrange={{ step, isFirst, isLast, insert: onInsert, noun: 'section', lockedReason }}
           onDelete={() => setDeleting(true)}
           studyMode={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
+          strictMode={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
           contentLock={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
         />
       </div>
@@ -603,6 +609,7 @@ function LessonRow({
       <span className="hidden text-xs text-muted-foreground sm:inline">{t.label}</span>
       {item.isOptional && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">Optional</span>}
       <StudyModeBadge node={item} parents={[section, module]} />
+      <StrictModeBadge node={item} parents={[section, module]} />
       <LockBadge node={item} parents={[section, module]} />
       <AddLessonMenu
         courseId={courseId}
@@ -618,6 +625,11 @@ function LessonRow({
         onDelete={onDelete}
         arrange={{ ...arrange, insertLesson: addLesson, noun: 'lesson' }}
         studyMode={{
+          target: { level: 'item', versionId, moduleId, sectionId, itemId: item._id },
+          node: item,
+          parents: [section, module],
+        }}
+        strictMode={{
           target: { level: 'item', versionId, moduleId, sectionId, itemId: item._id },
           node: item,
           parents: [section, module],
@@ -758,6 +770,7 @@ function RowMenu({
   onDelete,
   arrange,
   studyMode,
+  strictMode,
   contentLock,
 }: {
   label: string;
@@ -766,6 +779,7 @@ function RowMenu({
   onDelete?: () => void;
   arrange?: RowArrange;
   studyMode?: StudyModeMenuProps;
+  strictMode?: StrictModeMenuProps;
   contentLock?: ContentLockMenuProps;
 }) {
   return (
@@ -804,10 +818,11 @@ function RowMenu({
           </>
         )}
         {studyMode && <StudyModeSubmenu {...studyMode} />}
+        {strictMode && <StrictModeSubmenu {...strictMode} />}
         {contentLock && <ContentLockSubmenu {...contentLock} />}
         {onDelete && (
           <>
-            {(onEdit || onAdd || studyMode) && <DropdownMenuSeparator />}
+            {(onEdit || onAdd || studyMode || strictMode) && <DropdownMenuSeparator />}
             <DropdownMenuItem variant="destructive" onClick={onDelete}>
               <TrashIcon /> Delete
             </DropdownMenuItem>
@@ -889,6 +904,81 @@ function StudyModeSubmenu({ target, node, parents }: StudyModeMenuProps) {
           <DropdownMenuRadioItem closeOnClick value="inherit">Inherit ({inherited})</DropdownMenuRadioItem>
           <DropdownMenuRadioItem closeOnClick value="on">On: students may study it on any device</DropdownMenuRadioItem>
           <DropdownMenuRadioItem closeOnClick value="off">Off: strict mode only</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Strict mode
+// ---------------------------------------------------------------------------
+
+type StrictModeNode = { strictModeEnabled?: boolean | null };
+
+function resolveStrictMode(item: StrictModeNode | undefined, section: StrictModeNode | undefined, module: StrictModeNode | undefined) {
+  if (item?.strictModeEnabled != null) return { enabled: item.strictModeEnabled };
+  if (section?.strictModeEnabled != null) return { enabled: section.strictModeEnabled };
+  if (module?.strictModeEnabled != null) return { enabled: module.strictModeEnabled };
+  return { enabled: true };
+}
+
+function inheritedStrictMode(parents: StrictModeNode[]) {
+  const [nearest, outer] = parents;
+  if (parents.length === 2) return resolveStrictMode(undefined, nearest, outer);
+  if (parents.length === 1) return resolveStrictMode(undefined, undefined, nearest);
+  return resolveStrictMode(undefined, undefined, undefined);
+}
+
+function StrictModeBadge({ node, parents, className }: { node: StrictModeNode; parents: StrictModeNode[]; className?: string }) {
+  const own = node.strictModeEnabled ?? null;
+  const inherited = inheritedStrictMode(parents);
+  if (own === false)
+    return (
+      <Badge variant="secondary" className={className}>
+        Removed from strict mode
+      </Badge>
+    );
+  if (own === true && !inherited.enabled)
+    return (
+      <Badge variant="outline" className={className}>
+        In strict mode
+      </Badge>
+    );
+  if (own === null && !inherited.enabled)
+    return (
+      <Badge variant="outline" className={cn('text-muted-foreground', className)}>
+        Removed from strict mode (inherited)
+      </Badge>
+    );
+  return null;
+}
+
+type StrictModeMenuProps = { target: StudyModeTarget; node: StrictModeNode; parents: StrictModeNode[] };
+const STRICT_VALUE = { inherit: null, on: true, off: false } as const;
+
+/** Inherit / On / Off for a module's, section's or lesson's strict mode. Shows the saved value only. */
+function StrictModeSubmenu({ target, node, parents }: StrictModeMenuProps) {
+  const setStrictMode = useSetStrictMode();
+  const own = node.strictModeEnabled ?? null;
+  const current = own === null ? 'inherit' : own ? 'on' : 'off';
+  const inherited = inheritedStrictMode(parents).enabled ? 'on' : 'off';
+  const choose = (value: string) => {
+    if (value === current || !(value in STRICT_VALUE)) return;
+    setStrictMode
+      .mutateAsync({ target, value: STRICT_VALUE[value as keyof typeof STRICT_VALUE] })
+      .catch((e: Error) => toast.error(`Strict mode wasn’t saved: ${e.message}`));
+  };
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <ShieldCheckIcon /> Strict mode
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-64">
+        <DropdownMenuRadioGroup value={current} onValueChange={choose}>
+          <DropdownMenuRadioItem closeOnClick value="inherit">Inherit ({inherited})</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem closeOnClick value="on">On: counts towards strict progress</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem closeOnClick value="off">Off: removed from strict mode</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuSubContent>
     </DropdownMenuSub>

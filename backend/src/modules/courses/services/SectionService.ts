@@ -19,6 +19,7 @@ import {MongoDatabase} from '#root/shared/database/providers/mongo/MongoDatabase
 import {ICourseVersion} from '#root/shared/interfaces/models.js';
 import {EnrollmentRepository, ProgressRepository} from '#root/shared/index.js';
 import {USERS_TYPES} from '#root/modules/users/types.js';
+import {ProgressService} from '#root/modules/users/services/ProgressService.js';
 import { SETTING_TYPES } from '#root/modules/setting/types.js';
 import { CourseSettingService } from '#root/modules/setting/index.js';
 @injectable()
@@ -32,6 +33,8 @@ export class SectionService extends BaseService {
     private readonly enrollmentRepo: EnrollmentRepository,
     @inject(USERS_TYPES.ProgressRepo)
     private readonly progressRepo: ProgressRepository,
+    @inject(USERS_TYPES.ProgressService)
+    private readonly progressService: ProgressService,
     @inject(SETTING_TYPES.CourseSettingService)
     private readonly courseSettingService: CourseSettingService,
     @inject(GLOBAL_TYPES.Database)
@@ -379,6 +382,77 @@ export class SectionService extends BaseService {
       version.updatedAt = new Date();
 
       return this.courseRepo.updateVersion(versionId, version, session);
+    });
+  }
+
+  /**
+   * Sets or clears this section's strict-mode setting (`null` = inherit from
+   * the module). Updates version item counts and enrolled students' strict progress.
+   */
+  async updateSectionStrictMode(
+    versionId: string,
+    moduleId: string,
+    sectionId: string,
+    strictModeEnabled: boolean | null,
+  ): Promise<ICourseVersion> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be modified.',
+        );
+      }
+      const version = await this.courseRepo.readVersion(versionId, session);
+      if (!version) throw new NotFoundError(`Version ${versionId} not found.`);
+      const module = version.modules.find(
+        m => m.moduleId?.toString() === moduleId,
+      );
+      if (!module) throw new NotFoundError(`Module ${moduleId} not found.`);
+      const section = module.sections.find(
+        s => s.sectionId?.toString() === sectionId,
+      );
+      if (!section) throw new NotFoundError(`Section ${sectionId} not found.`);
+
+      if (strictModeEnabled === null) {
+        delete section.strictModeEnabled;
+      } else {
+        section.strictModeEnabled = strictModeEnabled;
+      }
+      section.updatedAt = new Date();
+      module.updatedAt = new Date();
+      version.updatedAt = new Date();
+
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const {totalItems, itemCounts} =
+        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+      version.totalItems = totalItems;
+      version.itemCounts = itemCounts;
+
+      const updatedVersion = await this.courseRepo.updateVersion(
+        versionId,
+        version,
+        session,
+      );
+
+      const courseId = version.courseId.toString();
+      const enrollments = await this.enrollmentRepo.getByCourseVersion(
+        courseId,
+        versionId,
+        session,
+      );
+      await this.progressService.recomputeStrictEnrollmentProgress(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+
+      return updatedVersion;
     });
   }
 
