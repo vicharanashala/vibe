@@ -1,0 +1,9 @@
+npm-debug*
+build
+node_modules
+coverage
+.idea/
+.vscode/
+*.key
+*.secret
+yarn-error.log
