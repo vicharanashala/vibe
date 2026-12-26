@@ -177,6 +177,34 @@ describe('green-track quiz', () => {
     expect(screen.getByRole('button', { name: /retry quiz/i })).toBeInTheDocument();
   });
 
+  it('leaves the quiz alone while a popup is open over it', async () => {
+    const user = userEvent.setup();
+    renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    await screen.findByText(`Question 1 of ${total}`);
+    await answerCurrent(user);
+    const picked = () => [...document.querySelectorAll<HTMLInputElement>('[data-slot=questionnaire-choice-input]')].map((i) => i.checked);
+    const before = picked();
+
+    await user.click(screen.getByRole('button', { name: 'Close lesson' }));
+    const popup = await screen.findByRole('dialog', { name: 'Hold it right there!' });
+    popup.focus();
+    await user.keyboard('1234{Enter}');
+    expect(picked()).toEqual(before);
+    expect(screen.getByText(`Question 1 of ${total}`)).toBeInTheDocument();
+
+    // Enter works the popup's own button instead.
+    within(popup).getByRole('button', { name: 'Keep learning' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText(`Question 1 of ${total}`)).toBeInTheDocument();
+
+    // And the quiz takes the keyboard again once the popup has gone.
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(`Question 2 of ${total}`)).toBeInTheDocument();
+  });
+
   it('shows the locked screen when the quiz was locked before starting', async () => {
     api.POST.mockImplementation(async (p: string) =>
       p.endsWith('/start')

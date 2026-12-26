@@ -216,6 +216,8 @@ function AnsweringQuestionnaire({ children }: { children: ReactNode }) {
     const onKey = (e: KeyboardEvent) => {
       // Only when the key press started outside the quiz; otherwise the questionnaire handles it.
       if (!host || e.defaultPrevented || host.contains(e.target as Node) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // A popup is open over the quiz (leaving the lesson, camera checks): the keys belong to it.
+      if (document.querySelector('[role=dialog], [role=alertdialog]')) return;
       const active = host.querySelector<HTMLElement>('[data-slot=questionnaire-item]:not([hidden])');
       if (e.key === 'Enter') {
         e.preventDefault();
