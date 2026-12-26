@@ -387,53 +387,53 @@ class AttemptService extends BaseService {
         .map(qd => qd.questionId.toString()),
     );
 
-    // Calculate totalMaxScore from graded questions in the attempt only
+    // Grading is driven by the attempt's own questions: each graded (non-peer)
+    // question is scored at most once, from the answer submitted for it.
+    // Answers for questions outside the attempt are never graded (save()
+    // already rejects them; this keeps grading safe on its own).
+    const answersByQuestionId = new Map<string, IQuestionAnswer>();
+    for (const answer of answers ?? []) {
+      const id = answer?.questionId?.toString();
+      if (id && !answersByQuestionId.has(id)) {
+        answersByQuestionId.set(id, answer);
+      }
+    }
+
+    let requiredAnswerCount = 0;
+    let answeredCount = 0;
     for (const questionDetail of attempt.questionDetails) {
       if (questionDetail.source === 'STUDENT_GENERATED') continue;
-      const question = await this.questionService.getById(
-        questionDetail.questionId.toString(),
-        true,
-      );
+      requiredAnswerCount++;
+      const questionId = questionDetail.questionId.toString();
+      const question = await this.questionService.getById(questionId, true);
       totalMaxScore +=
         typeof question.points === 'number' && question.points > 0
           ? question.points
           : 1;
-    }
 
-
-    // Now grade only the answered, graded (non-peer) questions
-    for (const answer of answers) {
-      if (peerQuestionIds.has(answer.questionId.toString())) continue;
-      const question = await this.questionService.getById(
-        answer.questionId.toString(),
-        true,
-      );
+      const answer = answersByQuestionId.get(questionId);
+      if (!answer) continue;
+      answeredCount++;
 
       // to get selected answers in text
       const selectedAnswerTexts = getSelectedItemTexts(question, answer.answer);
-
-      //Find parameter map for the question
-      const questionDetail = attempt.questionDetails.find(
-        qd => qd.questionId.toString() === answer.questionId.toString(),
-      );
-      const parameterMap = questionDetail?.parameterMap;
-      // answer.lotItemId.toString()
       const feedback: IQuestionAnswerFeedback = await new QuestionProcessor(
         question,
-      ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
+      ).grade(
+        answer.answer,
+        quiz,
+        questionDetail.parameterMap,
+        selectedAnswerTexts,
+      );
       const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
       feedbacks.push(res as IQuestionAnswerFeedback);
       totalScore += feedback.score;
     }
 
-    // Completion check: every graded (non-peer) question must have an answer.
-    // Peer-contributed questions are optional and don't affect completion.
-    const requiredAnswerCount =
-      attempt.questionDetails.length - peerQuestionIds.size;
-    const submittedNonPeerAnswers = answers.filter(
-      a => !peerQuestionIds.has(a.questionId.toString()),
-    ).length;
-    if (submittedNonPeerAnswers != requiredAnswerCount) {
+    // Completion check: every graded (non-peer) question in the attempt must
+    // have an answer. Peer-contributed questions are optional and don't
+    // affect completion.
+    if (answeredCount !== requiredAnswerCount) {
       const result: IGradingResult = {
         gradingStatus: 'FAILED',
         overallFeedback: feedbacks,
@@ -1126,6 +1126,36 @@ class AttemptService extends BaseService {
   });
 }
 
+  /**
+   * Every answer must refer to a question that belongs to this attempt, and
+   * each question may be answered at most once. Unanswered questions are
+   * allowed here (save can be partial); completeness is checked at grading.
+   */
+  private _assertAnswersMatchAttempt(
+    attempt: Pick<IAttempt, 'questionDetails'>,
+    answers: IQuestionAnswer[],
+  ): void {
+    if (!Array.isArray(answers)) {
+      throw new BadRequestError('Answers must be an array');
+    }
+    const attemptQuestionIds = new Set(
+      (attempt.questionDetails ?? []).map(qd => qd.questionId.toString()),
+    );
+    const seen = new Set<string>();
+    for (const answer of answers) {
+      const questionId = answer?.questionId?.toString();
+      if (!questionId || !attemptQuestionIds.has(questionId)) {
+        throw new BadRequestError(
+          'Each answer must belong to a question in this attempt',
+        );
+      }
+      if (seen.has(questionId)) {
+        throw new BadRequestError('Each question can be answered only once');
+      }
+      seen.add(questionId);
+    }
+  }
+
   async save(
     userId: string | ObjectId,
     quizId: string,
@@ -1175,6 +1205,10 @@ class AttemptService extends BaseService {
           throw new BadRequestError(
             'Attempt does not belong to the user or quiz',
           );
+        }
+
+        if (!isSkipped) {
+          this._assertAnswersMatchAttempt(attempt, answers);
         }
 
         // Update attempt
