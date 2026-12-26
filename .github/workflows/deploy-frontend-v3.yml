@@ -4,7 +4,7 @@ name: Deploy Frontend v3 to Firebase
 # or production, whichever is picked when starting the run.
 #
 #                staging                              production
-#   Site         vibe-5b35a-v3-staging.web.app        vibe-5b35a-v3 (vibe.vicharanashala.org)
+#   Site         vibe-v3-staging.web.app              vibe-5b35a-v3 (vibe.vicharanashala.org)
 #   Backend      vibe-backend-staging (set below)     VITE_BASE_URL secret
 #   Environment  staging                              production
 #   Hosting      v3-staging                           v3  (firebase.json / .firebaserc)
