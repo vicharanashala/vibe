@@ -1,5 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 
+import { courseKeys } from '@/features/courses/queries';
+import { queryClient } from '@/lib/query-client';
 import lockedByModule from '@/test/fixtures/content-locked.json';
 import { renderApp } from '@/test/render-app';
 import { api, fixtures, ok, resetSession, signInStudent } from '@/test/session';
@@ -18,6 +20,7 @@ const SETTINGS = '/api/setting/course-setting/{courseId}/{versionId}';
 const CONSENT = '/api/users/enrollments/courses/{courseId}/versions/{versionId}/ethics-consent';
 const ITEM = '/api/courses/{courseId}/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/item/{itemId}';
 const START = '/api/users/progress/courses/{courseId}/versions/{versionId}/start';
+const CURRENT_PATH = '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path';
 
 function withLinear(value: boolean | undefined, settingsPending = false, itemLocked = false) {
   const settings = structuredClone(fixtures.courseSettings) as { settings: Record<string, unknown> };
@@ -65,6 +68,44 @@ describe('strict mode and the course’s linear-progression setting', () => {
     withLinear(undefined);
     renderApp(laterUrl);
     expect(await screen.findByRole('heading', { name: 'Finish the earlier lessons first' })).toBeInTheDocument();
+  });
+
+  it('doesn’t lock a lesson the student may open because of an out-of-date cached position', async () => {
+    withLinear(true);
+    // The backend's pointer is already on this lesson…
+    const base = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === CURRENT_PATH ? ok({ ...path, item: { ...path.item, id: 'later-item' } }) : base(p, ...rest),
+    );
+    renderApp(laterUrl);
+    // …but the cached one, still within its stale time, points at an earlier lesson.
+    queryClient.setQueryData(courseKeys.currentPath(enrollment.courseId, enrollment.courseVersionId), path);
+    let lockShown = false;
+    const observer = new MutationObserver(() => {
+      if (screen.queryByRole('heading', { name: 'Finish the earlier lessons first' })) lockShown = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    expect(await screen.findByText(fixtures.itemBlog.item.details.content)).toBeInTheDocument();
+    observer.disconnect();
+    expect(lockShown).toBe(false);
+  });
+
+  it('doesn’t lock the lesson just finished when the position moves on', async () => {
+    withLinear(true);
+    const base = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === CURRENT_PATH ? ok({ ...path, item: { ...path.item, id: 'later-item' } }) : base(p, ...rest),
+    );
+    renderApp(laterUrl);
+    expect(await screen.findByText(fixtures.itemBlog.item.details.content)).toBeInTheDocument();
+    // Finishing it moves the pointer on before this lesson's own refetch marks it done.
+    queryClient.setQueryData(courseKeys.currentPath(enrollment.courseId, enrollment.courseVersionId), {
+      ...path,
+      item: { ...path.item, id: 'next-item' },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByRole('heading', { name: 'Finish the earlier lessons first' })).not.toBeInTheDocument();
+    expect(screen.getByText(fixtures.itemBlog.item.details.content)).toBeInTheDocument();
   });
 
   it('shows neither the lesson nor the locked screen while the setting loads', async () => {

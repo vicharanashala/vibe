@@ -320,18 +320,34 @@ function GreenGate({
   item: LessonItem;
   progress: number;
 }) {
-  const path = useCurrentPath(ref.courseId, ref.versionId);
+  // Always re-read the pointer when the gate opens: a cached one can be out of
+  // date (opening this lesson can itself move it), even while still "fresh".
+  const path = useCurrentPath(ref.courseId, ref.versionId, { refetchOnMount: 'always' });
   const settings = useCourseSettings(ref.courseId, ref.versionId);
+  // The order lock is decided when the lesson opens; once open, it stays open.
+  // Finishing it moves the pointer on a moment before this lesson's own
+  // refetch marks it done, which would otherwise flash the locked screen over
+  // the lesson just finished.
+  const [opened, setOpened] = useState(false);
+  const lockedByOrder = !opened && isOrderLocked({
+    linear: isLinearCourse(settings.data),
+    alreadyDone: Boolean(item.isAlreadyWatched),
+    itemId: ref.itemId,
+    currentItemId: path.data?.item?.id,
+  });
   // Wait for both, so neither the lesson nor the locked screen flashes first.
-  const pending = path.isPending || settings.isPending;
-  const isLocked =
-    !pending &&
-    isOrderLocked({
-      linear: isLinearCourse(settings.data),
-      alreadyDone: Boolean(item.isAlreadyWatched),
-      itemId: ref.itemId,
-      currentItemId: path.data?.item?.id,
-    });
+  // Don't lock on a cached pointer until it has been re-read: a stale one would
+  // flash (or keep) the locked screen on a lesson the student may open. A
+  // cached pointer that allows the lesson can be used at once, since the
+  // backend already refused the lesson read (403) if it were out of order.
+  const pending =
+    path.isPending ||
+    settings.isPending ||
+    (lockedByOrder && !path.isFetchedAfterMount);
+  const isLocked = !pending && lockedByOrder;
+  useEffect(() => {
+    if (!pending && !isLocked) setOpened(true);
+  }, [pending, isLocked]);
   // Hooks must run unconditionally — don't gate this call behind the early
   // returns below. Instead it takes its own `enabled` flag, so a lesson that's
   // still loading or locked never opens the camera for content it isn't showing.
