@@ -146,6 +146,7 @@ function makeAttemptService(attempt: any, overrides: Record<string, any> = {}) {
     {} as any, // database
     {} as any, // contentLockService
   );
+  (service as any)._assertQuizInCourseVersion = async () => undefined;
   (service as any)._withTransaction = async (fn: any) => fn(undefined);
   return {service, ...deps};
 }
