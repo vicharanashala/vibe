@@ -540,6 +540,23 @@ class CreateAttemptResponse {
     items: {$ref: '#/components/schemas/QuestionRenderView'},
   })
   questionRenderViews: IQuestionRenderView[];
+  @IsOptional()
+  @IsNumber()
+  @JSONSchema({
+    description: 'Number of attempts the user has made, this one included',
+    type: 'number',
+    example: 3,
+  })
+  userAttempts?: number;
+
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      'Whether the user may skip this quiz on this attempt (the quiz allows skipping and enough attempts have been made)',
+    type: 'boolean',
+    example: false,
+  })
+  canSkip: boolean;
 }
 
 class SubmitAttemptResponse implements Partial<IGradingResult> {
