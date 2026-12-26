@@ -4212,36 +4212,28 @@ class ProgressService extends BaseService {
         // send-back in resolveQuizProgressOutcome.
         const quizModule = quizModuleId || progress.currentModule.toString();
         const quizSection = quizSectionId || progress.currentSection.toString();
-        const previousDetails =
-          (await this.getPreviousVideoItem(
-            courseVersion,
-            quizModule,
-            quizSection,
-            quizId,
-          )) ??
-          (await this.getPreviousItemInSequence(
-            courseVersion,
-            quizModule,
-            quizSection,
-            quizId,
-          ));
+        // With no video to watch again, they stay on the quiz: the lesson before
+        // it is already completed and can't be finished again, so sending them
+        // there would leave them stuck with the quiz locked.
+        const retryFrom = (await this.getPreviousVideoItem(
+          courseVersion,
+          quizModule,
+          quizSection,
+          quizId,
+        )) ?? {moduleId: quizModule, sectionId: quizSection, itemId: quizId};
 
-        if (previousDetails) {
-          const previousProgress = {
-            currentModule: previousDetails.moduleId,
-            currentSection: previousDetails.sectionId,
-            currentItem: previousDetails.itemId,
-          };
-
-          await this.progressRepository.updateProgress(
-            userId,
-            courseId,
-            courseVersionId,
-            previousProgress,
-            cohortId,
-            session,
-          );
-        }
+        await this.progressRepository.updateProgress(
+          userId,
+          courseId,
+          courseVersionId,
+          {
+            currentModule: retryFrom.moduleId,
+            currentSection: retryFrom.sectionId,
+            currentItem: retryFrom.itemId,
+          },
+          cohortId,
+          session,
+        );
     }
     // if we refresh the quiz page after passing then the student will land on next item
     //  and as the stop item is not called for that quiz endtime will never be created
