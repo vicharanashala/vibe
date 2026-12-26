@@ -838,6 +838,16 @@ class AttemptService extends BaseService {
       await this.progressService.handleQuizeProgressAfterSubmission(userId, quizId, courseId, courseVersionId, isPassed, watchItemId, cohortId, quizModuleId, quizSectionId);
     }
 
+    if (!isSkipped && isPassed && !isItemCompleted) {
+      await this.progressService.refreshPercentAfterQuizPass(
+        userId.toString(),
+        quizId,
+        courseId,
+        courseVersionId,
+        cohortId,
+      );
+    }
+
     /* -------------------- RETURN BASED ON QUIZ SETTINGS -------------------- */
 
     return this._buildGradingResult(quiz, gradingResult);
