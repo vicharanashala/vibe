@@ -4191,6 +4191,21 @@ class ProgressService extends BaseService {
       throw new NotFoundError('Progress or Course Version not found');
     }
 
+      // Passing a quiz again for practice must not move the student: the quiz
+      // is already completed, and they may be well past it. The exception is
+      // a student whose current item is this quiz, who still has to move on.
+      const isPracticeRetake =
+        (progress.completed || progress.currentItem?.toString() !== quizId) &&
+        (await this.progressRepository.isItemCompleted(
+          userId.toString(),
+          courseId,
+          courseVersionId,
+          quizId,
+          cohortId,
+          session,
+        ));
+      if (isPracticeRetake) return;
+
     // const courseVersion = await this.courseRepo.readVersion(courseVersionId);
 
       if (isPassed) {
