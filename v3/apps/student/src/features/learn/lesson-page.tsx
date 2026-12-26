@@ -1278,6 +1278,7 @@ function GreenLesson({
   const settings = useCourseSettings(ref.courseId, ref.versionId);
   const complete = useCompleteItem(ref);
   const watchItemId = useRef<string | null>(null);
+  const starting = useRef<Promise<string> | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [videoEnded, setVideoEnded] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -1290,7 +1291,9 @@ function GreenLesson({
   useEffect(() => {
     if (alreadyDone) return;
     let cancelled = false;
-    startItem(ref)
+    const started = startItem(ref);
+    starting.current = started;
+    started
       .then((id) => {
         if (!cancelled) watchItemId.current = id;
       })
@@ -1322,12 +1325,11 @@ function GreenLesson({
     setFinishing(true);
     try {
       if (!alreadyDone) {
-        if (!watchItemId.current)
-          throw new Error(
-            startError ??
-              'The lesson hasn’t finished starting. Please try again.',
-          );
-        await complete.mutateAsync(watchItemId.current);
+        // On a slow connection the student can get here before the start is
+        // recorded: wait for it rather than ask them to press again.
+        const id = watchItemId.current ?? (await starting.current);
+        if (!id) throw new Error(startError ?? 'The lesson hasn’t finished starting. Please try again.');
+        await complete.mutateAsync(id);
       }
       await goToNext();
     } catch (e) {

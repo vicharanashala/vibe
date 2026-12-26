@@ -80,6 +80,33 @@ describe('lesson player', () => {
     await waitFor(() => expect(router.state.location.pathname.endsWith('/next-item')).toBe(true));
   });
 
+  it('opens the next lesson without waiting for everything else to refresh, or for a slow start', async () => {
+    let stopped = false;
+    let started!: () => void;
+    const post = api.POST.getMockImplementation()!;
+    api.POST.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === START) await new Promise<void>((resolve) => (started = resolve));
+      if (p === STOP) stopped = true;
+      return post(p, ...rest);
+    });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === CONSENT) return ok({ signed: true });
+      if (p === '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path')
+        return ok(stopped ? { ...path, item: { id: 'next-item', name: 'Arrays in practice', type: 'VIDEO' } } : path);
+      // The course's percentage never comes back once the lesson is finished.
+      if (stopped && p.endsWith('/percentage')) return new Promise(() => undefined);
+      return get(p, ...rest);
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(lessonUrl);
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(api.POST).not.toHaveBeenCalledWith(STOP, expect.anything());
+    started();
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/next-item$/));
+    expect(api.POST).toHaveBeenCalledWith(STOP, expect.anything());
+  });
+
   it('keeps Continue disabled on a video until it has been watched', async () => {
     withGet({ [CONSENT]: { signed: true }, [ITEM]: fixtures.itemVideo });
     renderApp(lessonUrl);
