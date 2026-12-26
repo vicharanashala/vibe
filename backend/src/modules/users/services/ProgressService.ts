@@ -1,4 +1,4 @@
-import {Item, ItemsGroup} from '#courses/classes/transformers/Item.js';
+import {Item, ItemRef, ItemsGroup} from '#courses/classes/transformers/Item.js';
 import {COURSES_TYPES} from '#courses/types.js';
 import {ContentLockService} from '#courses/services/ContentLockService.js';
 import {BaseService} from '#root/shared/classes/BaseService.js';
@@ -8,6 +8,8 @@ import {IUserRepository} from '#root/shared/database/interfaces/IUserRepository.
 import {MongoDatabase} from '#root/shared/database/providers/mongo/MongoDatabase.js';
 import {
   ICourseVersion,
+  IModule,
+  ISection,
   IWatchTime,
   IProgress,
   ItemType,
@@ -107,6 +109,21 @@ const FOLLOW_UP_INVITE_THRESHOLD = 98;
 // PROJECT are excluded on purpose: their completion depends on a submission,
 // which a background sweep must never fabricate.
 const WATCH_TIME_RECOVERABLE_ITEMS = new Set<string>(['VIDEO', 'BLOG']);
+
+type SectionPosition = {module: IModule; section: ISection};
+
+// `order` is missing on some older documents; those sort first.
+const byOrder = (a: {order?: string}, b: {order?: string}) =>
+  (a.order || '').localeCompare(b.order || '');
+
+const isVisible = (item: ItemRef & {isDeleted?: boolean}) =>
+  !item.isHidden && !item.isDeleted;
+
+const itemPath = ({module, section}: SectionPosition, item?: ItemRef) => ({
+  moduleId: module.moduleId.toString(),
+  sectionId: section.sectionId?.toString() || '',
+  itemId: item?._id.toString() ?? '',
+});
 
 @injectable()
 class ProgressService extends BaseService {
@@ -690,12 +707,47 @@ class ProgressService extends BaseService {
   }
 
   /**
+   * Call after saving a strict-mode setting on a module, section or item:
+   * updates the version's item counts, then every student's progress.
+   */
+  async refreshAfterStrictModeChange(
+    versionId: string,
+    version: ICourseVersion,
+    session: ClientSession,
+  ): Promise<ICourseVersion> {
+    const {totalItems, itemCounts} =
+      await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+    version.totalItems = totalItems;
+    version.itemCounts = itemCounts;
+    const updatedVersion = await this.courseRepo.updateVersion(
+      versionId,
+      version,
+      session,
+    );
+
+    const courseId = version.courseId.toString();
+    const enrollments = await this.enrollmentRepo.getByCourseVersion(
+      courseId,
+      versionId,
+      session,
+    );
+    await this.recomputeStrictEnrollmentProgress(
+      enrollments,
+      courseId,
+      versionId,
+      totalItems,
+      session,
+    );
+    return updatedVersion;
+  }
+
+  /**
    * Recomputes both completedItemsCount and percentCompleted for every
    * enrollment in a course version (used when strict-mode membership changes
    * so previously completed items removed from or restored to strict mode are
    * reflected immediately).
    */
-  async recomputeStrictEnrollmentProgress(
+  private async recomputeStrictEnrollmentProgress(
     enrollments: any[],
     courseId: string,
     versionId: string,
@@ -714,39 +766,34 @@ class ProgressService extends BaseService {
       );
     }
 
-    const bulkOps = await Promise.all(
-      enrollments.map(async enrollment => {
-        const userId = enrollment.userId?.toString();
-        const cohort = enrollment.cohortId?.toString();
-        const completedItems = await this.progressRepository.getCompletedItems(
-          userId,
-          courseId,
-          versionId,
-          cohort,
-          session,
-        );
-        const completedItemsCount = new Set(completedItems).size;
-        const percentCompleted = Math.min(
-          100,
-          this._calculateProgress(totalItems, completedItemsCount),
-        );
+    const completedCountFor =
+      await this.progressRepository.countCompletedItemsByStudent(
+        courseId,
+        versionId,
+        session,
+      );
 
-        return {
-          updateOne: {
-            filter: {
-              _id: new ObjectId(enrollment._id),
-            },
-            update: {
-              $set: {
-                completedItemsCount,
-                percentCompleted,
-                updatedAt: new Date(),
-              },
+    const bulkOps = enrollments.map(enrollment => {
+      const completedItemsCount = completedCountFor(
+        enrollment.userId?.toString(),
+        enrollment.cohortId?.toString(),
+      );
+      return {
+        updateOne: {
+          filter: {_id: new ObjectId(enrollment._id)},
+          update: {
+            $set: {
+              completedItemsCount,
+              percentCompleted: Math.min(
+                100,
+                this._calculateProgress(totalItems, completedItemsCount),
+              ),
+              updatedAt: new Date(),
             },
           },
-        };
-      }),
-    );
+        },
+      };
+    });
 
     return this.enrollmentRepo.bulkUpdateEnrollments(bulkOps, session);
   }
@@ -977,6 +1024,66 @@ class ProgressService extends BaseService {
     return resolveStrictMode(ref, sec, mod).enabled;
   }
 
+  /** Every section of the course in order, each with its module. */
+  private sectionsInOrder(courseVersion: ICourseVersion): SectionPosition[] {
+    return [...(courseVersion.modules ?? [])]
+      .sort(byOrder)
+      .flatMap(module =>
+        [...(module.sections ?? [])]
+          .sort(byOrder)
+          .map(section => ({module, section})),
+      );
+  }
+
+  private findSectionIndex(
+    sections: SectionPosition[],
+    moduleId: string,
+    sectionId: string,
+  ): number {
+    return sections.findIndex(
+      ({module, section}) =>
+        module.moduleId?.toString() === moduleId &&
+        section.sectionId?.toString() === sectionId,
+    );
+  }
+
+  /** The section's items in order, including hidden and deleted ones. */
+  private async readItemsInOrder({
+    section,
+  }: SectionPosition): Promise<ItemRef[]> {
+    if (!section.itemsGroupId) return [];
+    const group = await this.itemRepo.readItemsGroup(
+      section.itemsGroupId.toString(),
+    );
+    return [...(group?.items ?? [])].sort(byOrder);
+  }
+
+  /** Keeps the items that count in strict mode: visible and not opted out. */
+  private strictItems(
+    items: ItemRef[],
+    {module, section}: SectionPosition,
+  ): ItemRef[] {
+    return items.filter(
+      item =>
+        isVisible(item) && resolveStrictMode(item, section, module).enabled,
+    );
+  }
+
+  /** The first strict-mode item in these sections that isn't in `skip`. */
+  private async firstStrictItem(
+    sections: SectionPosition[],
+    skip: Set<string> = new Set(),
+  ) {
+    for (const position of sections) {
+      const items = await this.readItemsInOrder(position);
+      const item = this.strictItems(items, position).find(
+        i => !skip.has(i._id.toString()),
+      );
+      if (item) return {...itemPath(position, item), completed: false};
+    }
+    return null;
+  }
+
   public async getNextItemInSequence(
     courseVersion: ICourseVersion,
     moduleId: string,
@@ -988,87 +1095,36 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
-      (a.order || '').localeCompare(b.order || ''),
-    );
-    const modIndex = sortedModules.findIndex(
-      m => m.moduleId?.toString() === moduleId,
-    );
-    if (modIndex === -1) return null;
+    const sections = this.sectionsInOrder(courseVersion);
+    const index = this.findSectionIndex(sections, moduleId, sectionId);
+    if (index === -1) return null;
 
-    const currentModule = sortedModules[modIndex];
-    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
-      (a.order || '').localeCompare(b.order || ''),
-    );
-    const secIndex = sortedSections.findIndex(
-      s => s.sectionId?.toString() === sectionId,
-    );
-    if (secIndex === -1) return null;
+    const current = sections[index];
+    const visible = (await this.readItemsInOrder(current)).filter(isVisible);
+    const at = visible.findIndex(i => i._id?.toString() === itemId);
+    // An item that isn't visible has no place here: go to the next section.
+    const after = at === -1 ? [] : visible.slice(at + 1);
+    const [next] = this.strictItems(after, current);
+    if (next) return {...itemPath(current, next), completed: false};
 
-    const currentSection = sortedSections[secIndex];
-    const currentGroup = currentSection.itemsGroupId
-      ? await this.itemRepo.readItemsGroup(
-          currentSection.itemsGroupId.toString(),
-        )
-      : null;
-    const rawVisibleItems = [...(currentGroup?.items ?? [])]
-      .filter((i: any) => !i.isHidden && !i.isDeleted)
-      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-    const currentItemIndex = rawVisibleItems.findIndex(
-      i => i._id?.toString() === itemId,
-    );
+    return this.firstStrictItem(sections.slice(index + 1));
+  }
 
-    if (currentItemIndex !== -1) {
-      for (let i = currentItemIndex + 1; i < rawVisibleItems.length; i++) {
-        const candidate = rawVisibleItems[i];
-        if (
-          resolveStrictMode(candidate, currentSection, currentModule).enabled
-        ) {
-          return {
-            moduleId,
-            sectionId,
-            itemId: candidate._id.toString(),
-            completed: false,
-          };
-        }
-      }
+  /** Moves on from `item` until it reaches one that isn't completed. */
+  private async skipCompletedItems(
+    courseVersion: ICourseVersion,
+    item: Awaited<ReturnType<ProgressService['getNextItemInSequence']>>,
+    isCompleted: (itemId: string) => boolean | Promise<boolean>,
+  ) {
+    while (item && (await isCompleted(item.itemId))) {
+      item = await this.getNextItemInSequence(
+        courseVersion,
+        item.moduleId,
+        item.sectionId,
+        item.itemId,
+      );
     }
-
-    for (let mi = modIndex; mi < sortedModules.length; mi++) {
-      const mod = sortedModules[mi];
-      const secs =
-        mi === modIndex
-          ? sortedSections
-          : [...(mod.sections ?? [])].sort((a, b) =>
-              (a.order || '').localeCompare(b.order || ''),
-            );
-      const startSec = mi === modIndex ? secIndex + 1 : 0;
-      for (let si = startSec; si < secs.length; si++) {
-        const sec = secs[si];
-        if (!sec.itemsGroupId) continue;
-        const group = await this.itemRepo.readItemsGroup(
-          sec.itemsGroupId.toString(),
-        );
-        const strictItems = [...(group?.items ?? [])]
-          .filter(
-            (i: any) =>
-              !i.isHidden &&
-              !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
-          )
-          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-        if (strictItems.length > 0) {
-          return {
-            moduleId: mod.moduleId.toString(),
-            sectionId: sec.sectionId.toString(),
-            itemId: strictItems[0]._id.toString(),
-            completed: false,
-          };
-        }
-      }
-    }
-
-    return null;
+    return item;
   }
 
   public async getPreviousItemInSequence(
@@ -1081,106 +1137,41 @@ class ProgressService extends BaseService {
     sectionId: string;
     itemId: string;
   } | null> {
-    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
-      (a.order || '').localeCompare(b.order || ''),
-    );
-    const modIndex = sortedModules.findIndex(
+    const currentModule = courseVersion.modules?.find(
       m => m.moduleId?.toString() === moduleId,
     );
-    if (modIndex === -1) return null;
-
-    const currentModule = sortedModules[modIndex];
-    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
-      (a.order || '').localeCompare(b.order || ''),
-    );
-    if (sortedSections.length === 0) {
+    if (!currentModule) return null;
+    // A module has no sections right after it is created.
+    if (!currentModule.sections?.length) {
       return {moduleId, sectionId: '', itemId: ''};
     }
 
-    const secIndex = sortedSections.findIndex(
-      s => s.sectionId?.toString() === sectionId,
-    );
-    if (secIndex === -1) return null;
+    const sections = this.sectionsInOrder(courseVersion);
+    const index = this.findSectionIndex(sections, moduleId, sectionId);
+    if (index === -1) return null;
 
-    const currentSection = sortedSections[secIndex];
-    const currentGroup = currentSection.itemsGroupId
-      ? await this.itemRepo.readItemsGroup(
-          currentSection.itemsGroupId.toString(),
-        )
-      : null;
-    const rawVisibleItems = [...(currentGroup?.items ?? [])]
-      .filter((i: any) => !i.isHidden && !i.isDeleted)
-      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-    const currentItemIndex = rawVisibleItems.findIndex(
-      i => i._id?.toString() === itemId,
-    );
+    const current = sections[index];
+    const visible = (await this.readItemsInOrder(current)).filter(isVisible);
+    const at = visible.findIndex(i => i._id?.toString() === itemId);
+    const before = at === -1 ? [] : visible.slice(0, at);
+    const previous = this.strictItems(before, current).at(-1);
+    if (previous) return itemPath(current, previous);
 
-    if (currentItemIndex > 0) {
-      for (let i = currentItemIndex - 1; i >= 0; i--) {
-        const candidate = rawVisibleItems[i];
-        if (
-          resolveStrictMode(candidate, currentSection, currentModule).enabled
-        ) {
-          return {
-            moduleId,
-            sectionId,
-            itemId: candidate._id.toString(),
-          };
-        }
+    // With no earlier item at all, point at the nearest section that has no
+    // items yet, if there is one.
+    let emptySection: ReturnType<typeof itemPath> | null = null;
+    for (const position of sections.slice(0, index).reverse()) {
+      const items = await this.readItemsInOrder(position);
+      const last = this.strictItems(items, position).at(-1);
+      if (last) return itemPath(position, last);
+      if (
+        !items.length &&
+        resolveStrictMode(undefined, position.section, position.module).enabled
+      ) {
+        emptySection ??= itemPath(position);
       }
     }
-
-    let emptySectionFallback: {
-      moduleId: string;
-      sectionId: string;
-      itemId: string;
-    } | null = null;
-
-    for (let mi = modIndex; mi >= 0; mi--) {
-      const mod = sortedModules[mi];
-      const secs =
-        mi === modIndex
-          ? sortedSections
-          : [...(mod.sections ?? [])].sort((a, b) =>
-              (a.order || '').localeCompare(b.order || ''),
-            );
-      const startSec = mi === modIndex ? secIndex - 1 : secs.length - 1;
-      for (let si = startSec; si >= 0; si--) {
-        const sec = secs[si];
-        const group = sec.itemsGroupId
-          ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
-          : null;
-        const rawItems = group?.items ?? [];
-        const strictItems = [...rawItems]
-          .filter(
-            (i: any) =>
-              !i.isHidden &&
-              !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
-          )
-          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-        if (strictItems.length > 0) {
-          return {
-            moduleId: mod.moduleId.toString(),
-            sectionId: sec.sectionId.toString(),
-            itemId: strictItems[strictItems.length - 1]._id.toString(),
-          };
-        }
-        if (
-          !emptySectionFallback &&
-          rawItems.length === 0 &&
-          resolveStrictMode(undefined, sec, mod).enabled
-        ) {
-          emptySectionFallback = {
-            moduleId: mod.moduleId.toString(),
-            sectionId: sec.sectionId?.toString() || '',
-            itemId: '',
-          };
-        }
-      }
-    }
-
-    return emptySectionFallback;
+    return emptySection;
   }
 
   public async getPreviousVideoItem(
@@ -1224,49 +1215,6 @@ class ProgressService extends BaseService {
     }
   }
 
-  private async getFirstItemInSequence(
-    courseVersion: ICourseVersion,
-  ): Promise<{
-    moduleId: string;
-    sectionId: string;
-    itemId: string;
-    completed: boolean;
-  } | null> {
-    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
-      (a.order || '').localeCompare(b.order || ''),
-    );
-
-    for (const mod of sortedModules) {
-      const sortedSections = [...(mod.sections ?? [])].sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      );
-      for (const sec of sortedSections) {
-        if (!sec.itemsGroupId) continue;
-        const itemsGroup = await this.itemRepo.readItemsGroup(
-          sec.itemsGroupId.toString(),
-        );
-        const strictItems = [...(itemsGroup?.items ?? [])]
-          .filter(
-            (i: any) =>
-              !i.isHidden &&
-              !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
-          )
-          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-        if (strictItems.length > 0) {
-          return {
-            moduleId: mod.moduleId.toString(),
-            sectionId: sec.sectionId.toString(),
-            itemId: strictItems[0]._id.toString(),
-            completed: false,
-          };
-        }
-      }
-    }
-
-    return null;
-  }
-
   private async findFirstIncompleteItemInSequence(
     courseVersion: ICourseVersion,
     completedItemsSet: Set<string>,
@@ -1276,36 +1224,10 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    let cursor = await this.getFirstItemInSequence(courseVersion);
-    let safetyCounter = 0;
-    const MAX_ITERATIONS = 10000;
-
-    while (cursor && safetyCounter < MAX_ITERATIONS) {
-      if (!completedItemsSet.has(cursor.itemId)) {
-        return cursor;
-      }
-
-      const next = await this.getNextItemInSequence(
-        courseVersion,
-        cursor.moduleId,
-        cursor.sectionId,
-        cursor.itemId,
-      );
-
-      if (!next) {
-        return null;
-      }
-
-      cursor = {
-        moduleId: next.moduleId,
-        sectionId: next.sectionId,
-        itemId: next.itemId,
-        completed: false,
-      };
-      safetyCounter++;
-    }
-
-    return null;
+    return this.firstStrictItem(
+      this.sectionsInOrder(courseVersion),
+      completedItemsSet,
+    );
   }
 
   public async determineNextAllowedItem(
@@ -2547,29 +2469,17 @@ class ProgressService extends BaseService {
       // completed lesson can't be finished again, so stopping at one would
       // strand the student before the quiz. A quiz only completes once
       // passed, so this lands on the one still to pass.
-      let nextItem = followingItem;
-      while (
-        await this.progressRepository.isItemCompleted(
-          userId,
-          courseId,
-          courseVersionId,
-          nextItem.itemId,
-          cohortId,
-          session,
-        )
-      ) {
-        const after = await this.getNextItemInSequence(
-          courseVersion,
-          nextItem.moduleId,
-          nextItem.sectionId,
-          nextItem.itemId,
-        );
-        if (!after) {
-          nextItem = followingItem;
-          break;
-        }
-        nextItem = after;
-      }
+      const nextItem =
+        (await this.skipCompletedItems(courseVersion, followingItem, id =>
+          this.progressRepository.isItemCompleted(
+            userId,
+            courseId,
+            courseVersionId,
+            id,
+            cohortId,
+            session,
+          ),
+        )) ?? followingItem;
 
       await this.progressRepository.updateProgress(
         userId,
@@ -2935,20 +2845,9 @@ class ProgressService extends BaseService {
         const alreadyCompleted = new Set(
           completedItemsArray.map(id => id.toString()),
         );
-        const visited = new Set<string>();
-        while (
-          nextItem &&
-          alreadyCompleted.has(nextItem.itemId.toString()) &&
-          !visited.has(nextItem.itemId.toString())
-        ) {
-          visited.add(nextItem.itemId.toString());
-          nextItem = await this.getNextItemInSequence(
-            courseVersion,
-            nextItem.moduleId,
-            nextItem.sectionId,
-            nextItem.itemId,
-          );
-        }
+        nextItem = await this.skipCompletedItems(courseVersion, nextItem, id =>
+          alreadyCompleted.has(id),
+        );
         isCompleted = !nextItem;
       }
 

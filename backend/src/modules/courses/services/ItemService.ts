@@ -1396,24 +1396,10 @@ export class ItemService extends BaseService {
         session,
       );
 
-      const {totalItems, itemCounts} =
-        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
-      version.totalItems = totalItems;
-      version.itemCounts = itemCounts;
       version.updatedAt = new Date();
-      await this.courseRepo.updateVersion(versionId, version, session);
-
-      const courseId = version.courseId.toString();
-      const enrollments = await this.enrollmentRepo.getByCourseVersion(
-        courseId,
+      await this.progressService.refreshAfterStrictModeChange(
         versionId,
-        session,
-      );
-      await this.progressService.recomputeStrictEnrollmentProgress(
-        enrollments,
-        courseId,
-        versionId,
-        totalItems,
+        version,
         session,
       );
 

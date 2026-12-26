@@ -33,6 +33,7 @@ interface YouTubeJson3Event {
 
 const CAPTION_CACHE_TTL_MS = 15 * 60 * 1000;
 const CAPTION_EMPTY_TTL_MS = 60 * 1000;
+const CAPTION_CACHE_MAX_VIDEOS = 500;
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 function pickCaptionTrack(
@@ -222,6 +223,11 @@ export class YouTubeEmbedService {
     }
 
     const cues = await this.fetchCaptionsFromYouTube(videoId);
+    // Re-adding moves the video to the end, so the first key is the oldest.
+    this.captionCache.delete(videoId);
+    if (this.captionCache.size >= CAPTION_CACHE_MAX_VIDEOS) {
+      this.captionCache.delete(this.captionCache.keys().next().value);
+    }
     this.captionCache.set(videoId, {
       cues,
       expiresAt:

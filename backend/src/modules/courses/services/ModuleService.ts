@@ -282,32 +282,11 @@ export class ModuleService extends BaseService {
 
       await this.courseRepo.updateVersion(versionId, version, session);
 
-      const {totalItems, itemCounts} =
-        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
-      version.totalItems = totalItems;
-      version.itemCounts = itemCounts;
-
-      const updatedVersion = await this.courseRepo.updateVersion(
+      return this.progressService.refreshAfterStrictModeChange(
         versionId,
         version,
         session,
       );
-
-      const courseId = version.courseId.toString();
-      const enrollments = await this.enrollmentRepo.getByCourseVersion(
-        courseId,
-        versionId,
-        session,
-      );
-      await this.progressService.recomputeStrictEnrollmentProgress(
-        enrollments,
-        courseId,
-        versionId,
-        totalItems,
-        session,
-      );
-
-      return updatedVersion;
     });
   }
 

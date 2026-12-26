@@ -196,6 +196,69 @@ class ProgressRepository {
     return completedIds.filter(id => !hiddenSet.has(id));
   }
 
+  /**
+   * getCompletedItems(...).length for every student in a course version, in two
+   * queries. Returns a lookup by student and cohort.
+   */
+  async countCompletedItemsByStudent(
+    courseId: string,
+    courseVersionId: string,
+    session?: ClientSession,
+  ): Promise<(userId: string, cohortId?: string) => number> {
+    await this.init();
+
+    const hiddenItems = await this.getHiddenOrDeletedItems(
+      courseVersionId,
+      session,
+    );
+    const rows = await this.watchTimeCollection
+      .aggregate<{
+        _id: {userId: ObjectId; cohortId: string | null};
+        count: number;
+      }>(
+        [
+          {
+            $match: {
+              courseId: new ObjectId(courseId),
+              courseVersionId: new ObjectId(courseVersionId),
+              endTime: {$exists: true, $ne: null},
+              isDeleted: {$ne: true},
+            },
+          },
+          // An item watched several times counts once. cohortId is stored as a
+          // string on some records and an ObjectId on others.
+          {
+            $group: {
+              _id: {
+                userId: '$userId',
+                cohortId: {$toString: '$cohortId'},
+                itemId: {$toString: '$itemId'},
+              },
+            },
+          },
+          {$match: {'_id.itemId': {$nin: hiddenItems.map(i => i.itemId)}}},
+          {
+            $group: {
+              _id: {userId: '$_id.userId', cohortId: '$_id.cohortId'},
+              count: {$sum: 1},
+            },
+          },
+        ],
+        {session, allowDiskUse: true},
+      )
+      .toArray();
+
+    const key = (userId: string, cohortId?: string | null) =>
+      `${userId}:${cohortId || ''}`;
+    const counts = new Map(
+      rows.map(({_id, count}) => [
+        key(_id.userId.toString(), _id.cohortId),
+        count,
+      ]),
+    );
+    return (userId, cohortId) => counts.get(key(userId, cohortId)) ?? 0;
+  }
+
   async getAllDistinctCompletedItems(
     userId: string,
     courseId: string,

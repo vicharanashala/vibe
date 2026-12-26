@@ -63,7 +63,10 @@ function makeService({
     updateProgressPercentById: vi.fn(),
   };
   service.getAllItemIds = async () => ITEMS;
-  service.getFirstItemInSequence = async () => at(ITEMS[0]);
+  service.firstStrictItem = async (_sections: unknown, skip: Set<string>) => {
+    const first = ITEMS.find(id => !skip.has(id));
+    return first ? at(first) : null;
+  };
   service.getNextItemInSequence = vi.fn(
     async (_version: unknown, _m: string, _s: string, itemId: string) => {
       const next = ITEMS[ITEMS.indexOf(itemId) + 1];

@@ -59,7 +59,10 @@ function makeService({completed}: {completed: string[]}) {
   };
   // The full list includes the hidden item; sequencing skips it.
   service.getAllItemIds = async () => ALL_ITEMS;
-  service.getFirstItemInSequence = async () => at(VISIBLE[0]);
+  service.firstStrictItem = async (_sections: unknown, skip: Set<string>) => {
+    const first = VISIBLE.find(id => !skip.has(id));
+    return first ? at(first) : null;
+  };
   service.getNextItemInSequence = async (
     _version: unknown,
     _m: string,

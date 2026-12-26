@@ -190,4 +190,19 @@ describe('YouTubeEmbedService.getCaptions', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
     expect(await svc.getCaptions('QJNwK2uJyGs')).toEqual([]);
   });
+
+  it('keeps at most 500 videos in the cache, dropping the oldest', async () => {
+    const svc = new YouTubeEmbedService();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue({ok: false} as Response);
+    const id = (n: number) => `video${String(n).padStart(6, '0')}`;
+    for (let n = 0; n <= 500; n++) await svc.getCaptions(id(n));
+
+    fetchSpy.mockClear();
+    await svc.getCaptions(id(1));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await svc.getCaptions(id(0));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });
