@@ -50,6 +50,7 @@ function makeService({
   const deps = {
     quizRepository: {getById: vi.fn(async () => quiz)},
     attemptRepository: {
+      countUserAttempts: vi.fn(async () => attemptCount),
       getById: vi.fn(async () => ({
         _id: new ObjectId(ATTEMPT_ID),
         userId: USER_ID,
