@@ -116,6 +116,8 @@ describe('CourseSettingController — follow-up invite backfill', () => {
     await usersCollection.insertOne({
       _id,
       email,
+      // Unique index: users without one clash once the index is built.
+      firebaseUID: _id.toString(),
       firstName: faker.person.firstName().replace(/[^a-zA-Z]/g, ''),
       lastName: faker.person.lastName().replace(/[^a-zA-Z]/g, ''),
       roles: 'user',
@@ -220,6 +222,7 @@ describe('CourseSettingController — follow-up invite backfill', () => {
     userId: string,
     courseId: string,
     courseVersionId: string,
+    percentCompleted = 0,
   ): Promise<void> {
     await enrollmentCollection.insertOne({
       userId: new ObjectId(userId),
@@ -228,8 +231,21 @@ describe('CourseSettingController — follow-up invite backfill', () => {
       role: 'STUDENT',
       status: 'ACTIVE',
       enrollmentDate: new Date(),
-      percentCompleted: 0,
+      percentCompleted,
     } as IEnrollment);
+  }
+
+  // The backfill picks students by their enrollment's percentCompleted in the
+  // source version (at or above the follow-up threshold, 98%), not by the
+  // progress `completed` flag (#1063). A past completer has both.
+  async function completeSource(
+    userId: string,
+    courseId: string,
+    courseVersionId: string,
+    percentCompleted = 100,
+  ): Promise<void> {
+    await markCompleted(userId, courseId, courseVersionId);
+    await enrollActive(userId, courseId, courseVersionId, percentCompleted);
   }
 
   const backfillUrl = (courseId: string, versionId: string) =>
@@ -248,37 +264,45 @@ describe('CourseSettingController — follow-up invite backfill', () => {
       .expect(400);
   }, TEST_TIMEOUT);
 
-  it('invites past completers who are not yet enrolled, and skips enrolled ones', async () => {
-    const source = await seedContentCompleteVersion();
-    const target = await seedContentCompleteVersion();
+  it(
+    'invites past completers who are not yet enrolled, and skips enrolled ones',
+    async () => {
+      const source = await seedContentCompleteVersion();
+      const target = await seedContentCompleteVersion();
 
-    // Configure the follow-up invite: completing `source` invites to `target`.
-    await request(app)
-      .put(followUpUrl(source.courseId, source.versionId))
-      .send({
-        enabled: true,
-        courseId: target.courseId,
-        courseVersionId: target.versionId,
-      })
-      .expect(200);
+      // Configure the follow-up invite: completing `source` invites to `target`.
+      await request(app)
+        .put(followUpUrl(source.courseId, source.versionId))
+        .send({
+          enabled: true,
+          courseId: target.courseId,
+          courseVersionId: target.versionId,
+        })
+        .expect(200);
 
-    // Two completers not enrolled in the target → should be invited.
-    const userA = await seedUser();
-    const userB = await seedUser();
-    // One completer already enrolled in the target → should be skipped.
-    const userC = await seedUser();
+      // Two completers not enrolled in the target → should be invited (one at
+      // exactly the 98% threshold).
+      const userA = await seedUser();
+      const userB = await seedUser();
+      // One completer already enrolled in the target → should be skipped.
+      const userC = await seedUser();
+      // Below the threshold → not a completer, never invited.
+      const userD = await seedUser();
 
-    await markCompleted(userA.userId, source.courseId, source.versionId);
-    await markCompleted(userB.userId, source.courseId, source.versionId);
-    await markCompleted(userC.userId, source.courseId, source.versionId);
-    await enrollActive(userC.userId, target.courseId, target.versionId);
+      await completeSource(userA.userId, source.courseId, source.versionId);
+      await completeSource(userB.userId, source.courseId, source.versionId, 98);
+      await completeSource(userC.userId, source.courseId, source.versionId);
+      await enrollActive(userC.userId, target.courseId, target.versionId);
+      await enrollActive(userD.userId, source.courseId, source.versionId, 90);
 
-    const res = await request(app)
-      .post(backfillUrl(source.courseId, source.versionId))
-      .expect(200);
+      const res = await request(app)
+        .post(backfillUrl(source.courseId, source.versionId))
+        .expect(200);
 
-    expect(res.body.completed).toBe(3);
-    expect(res.body.alreadyEnrolled).toBe(1);
-    expect(res.body.invited).toBe(2);
-  }, TEST_TIMEOUT);
+      expect(res.body.completed).toBe(3);
+      expect(res.body.alreadyEnrolled).toBe(1);
+      expect(res.body.invited).toBe(2);
+    },
+    TEST_TIMEOUT,
+  );
 });
