@@ -49,6 +49,7 @@ import { IQuestionBank } from '#root/shared/interfaces/quiz.js';
 import { IProjectSubmissionRepository } from '#root/modules/projects/interfaces/IProjectSubmissionRepository.js';
 import { ISettingRepository } from '#root/shared/database/interfaces/ISettingRepository.js';
 import { NOTIFICATIONS_TYPES } from '#root/modules/notifications/types.js';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 /**
  * Transient transaction errors (e.g. write conflicts with concurrent watch-time
@@ -96,6 +97,17 @@ export class CourseRepository implements ICourseRepository {
     private readonly inviteRepo: InviteRepository,
   ) { }
 
+  private readonly ensureIndexes = indexesOnce('courses', () =>
+    Promise.all([
+      this.courseCollection.createIndex({versions: 1}),
+      this.courseVersionCollection.createIndex({
+        'modules.sections.itemsGroupId': 1,
+      }),
+      this.itemsGroupCollection.createIndex({'items._id': 1}),
+      this.itemsGroupCollection.createIndex({'items.type': 1}),
+    ]),
+  );
+
   private async init() {
     this.courseCollection = await this.db.getCollection<Course>('newCourse');
     this.courseVersionCollection = await this.db.getCollection<CourseVersion>(
@@ -108,14 +120,7 @@ export class CourseRepository implements ICourseRepository {
       'enrollment',
     );
 
-    this.courseCollection.createIndex({ versions: 1 });
-    this.courseVersionCollection.createIndex({
-      'modules.sections.itemsGroupId': 1,
-    });
-
-    this.itemsGroupCollection.createIndex({ 'items._id': 1 });
-
-    this.itemsGroupCollection.createIndex({ 'items.type': 1 });
+    void this.ensureIndexes();
 
     this.cohortsCollection = await this.db.getCollection<ICohort>('cohorts');
 

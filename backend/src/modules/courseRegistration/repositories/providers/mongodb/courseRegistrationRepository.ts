@@ -6,6 +6,7 @@ import { GLOBAL_TYPES } from '#root/types.js';
 import { ICourseRegistrationRepository } from '#root/shared/database/interfaces/ICourseRegistrationRepository.js';
 import { Course } from '#root/modules/courses/classes/index.js';
 import { re } from 'mathjs';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 
 class CourseRegistrationRepository implements ICourseRegistrationRepository {
@@ -19,6 +20,22 @@ class CourseRegistrationRepository implements ICourseRegistrationRepository {
     private db: MongoDatabase,
   ) { }
 
+  private readonly ensureIndexes = indexesOnce('course registrations', () =>
+    Promise.all([
+      this.courseRegistrationCollection.createIndex({userId: 1, versionId: 1}),
+      this.courseRegistrationCollection.createIndex({
+        versionId: 1,
+        status: 1,
+        createdAt: -1,
+      }),
+      this.courseRegistrationCollection.createIndex({
+        userId: 1,
+        status: 1,
+        read: 1,
+      }),
+    ]),
+  );
+
   private async init() {
     this.courseRegistrationCollection =
       await this.db.getCollection<ICourseRegistration>('course_registrations');
@@ -27,22 +44,7 @@ class CourseRegistrationRepository implements ICourseRegistrationRepository {
     this.courseCollection = await this.db.getCollection<Course>('newCourse');
     this.cohortsCollection = await this.db.getCollection<ICohort>('cohorts');
 
-    this.courseRegistrationCollection.createIndex({
-      userId: 1,
-      versionId: 1,
-    });
-
-    this.courseRegistrationCollection.createIndex({
-      versionId: 1,
-      status: 1,
-      createdAt: -1,
-    });
-
-    this.courseRegistrationCollection.createIndex({
-      userId: 1,
-      status: 1,
-      read: 1,
-    });
+    void this.ensureIndexes();
   }
 
   async findByUserId(

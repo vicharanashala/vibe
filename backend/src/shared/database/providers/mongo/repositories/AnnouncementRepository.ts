@@ -5,6 +5,7 @@ import { MongoDatabase } from '../MongoDatabase.js';
 import { InternalServerError } from 'routing-controllers';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { IAnnouncement, AnnouncementType } from '#root/shared/interfaces/models.js';
+import {indexesOnce} from '#root/shared/database/providers/mongo/indexesOnce.js';
 
 @injectable()
 export class AnnouncementRepository {
@@ -12,14 +13,25 @@ export class AnnouncementRepository {
 
     constructor(@inject(GLOBAL_TYPES.Database) private db: MongoDatabase) { }
 
-    private async init() {
-        this.announcementCollection = await this.db.getCollection<IAnnouncement>('announcements');
+  private readonly ensureIndexes = indexesOnce('announcements', () =>
+    Promise.all([
+      this.announcementCollection.createIndex({type: 1, createdAt: -1}),
+      this.announcementCollection.createIndex({courseId: 1, createdAt: -1}),
+      this.announcementCollection.createIndex({
+        courseId: 1,
+        courseVersionId: 1,
+        createdAt: -1,
+      }),
+      this.announcementCollection.createIndex({instructorId: 1, createdAt: -1}),
+    ]),
+  );
 
-        this.announcementCollection.createIndex({ type: 1, createdAt: -1 });
-        this.announcementCollection.createIndex({ courseId: 1, createdAt: -1 });
-        this.announcementCollection.createIndex({ courseId: 1, courseVersionId: 1, createdAt: -1 });
-        this.announcementCollection.createIndex({ instructorId: 1, createdAt: -1 });
-    }
+  private async init() {
+    this.announcementCollection =
+      await this.db.getCollection<IAnnouncement>('announcements');
+
+    void this.ensureIndexes();
+  }
 
     async getDBClient(): Promise<MongoClient> {
         const client = await this.db.getClient();
