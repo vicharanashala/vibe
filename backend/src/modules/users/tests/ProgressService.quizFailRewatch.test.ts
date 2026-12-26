@@ -18,6 +18,8 @@ const COURSE_ID = 'course-1';
 const VERSION_ID = 'version-1';
 const VIDEO_ID = 'video-1';
 const QUIZ_ID = 'quiz-1';
+const READING_ID = 'reading-1';
+const SECOND_READING_ID = 'reading-2';
 const MODULE_ID = 'module-1';
 const SECTION_ID = 'section-1';
 const WATCH_ID = 'watchtime-1';
@@ -28,12 +30,16 @@ function makeService({
   courseCompleted = false,
   videoCompleted = true,
   closedSession = {_id: WATCH_ID},
+  sequence = [VIDEO_ID, QUIZ_ID],
+  alsoCompleted = [],
 }: {
   currentItem?: string;
   linear?: boolean;
   courseCompleted?: boolean;
   videoCompleted?: boolean;
   closedSession?: unknown;
+  sequence?: string[];
+  alsoCompleted?: string[];
 } = {}) {
   const service: any = Object.create(ProgressService.prototype);
   service.contentLockService = {assertOpenForUser: async () => {}};
@@ -74,16 +80,25 @@ function makeService({
       currentSection: SECTION_ID,
       currentItem,
     }),
-    isItemCompleted: vi.fn().mockResolvedValue(videoCompleted),
+    isItemCompleted: vi.fn(
+      async (_user: string, _course: string, _version: string, id: string) =>
+        id === VIDEO_ID ? videoCompleted : alsoCompleted.includes(id),
+    ),
     stopItemTrackingForItem: vi.fn().mockResolvedValue(closedSession),
     updateProgress: vi.fn().mockResolvedValue({completed: false}),
   };
   service.validateWatchTime = vi.fn();
-  service.getNextItemInSequence = async () => ({
-    moduleId: MODULE_ID,
-    sectionId: SECTION_ID,
-    itemId: QUIZ_ID,
-  });
+  service.getNextItemInSequence = async (
+    _version: unknown,
+    _module: string,
+    _section: string,
+    id: string,
+  ) => {
+    const next = sequence[sequence.indexOf(id) + 1];
+    return next
+      ? {moduleId: MODULE_ID, sectionId: SECTION_ID, itemId: next}
+      : null;
+  };
   service.getPreviousVideoItem = async () => ({
     moduleId: MODULE_ID,
     sectionId: SECTION_ID,
@@ -126,6 +141,45 @@ describe('ProgressService — rewatch after a failed quiz', () => {
       undefined,
       expect.anything(),
     );
+  });
+
+  it('skips completed lessons between the video and the quiz', async () => {
+    const service = makeService({
+      sequence: [VIDEO_ID, READING_ID, SECOND_READING_ID, QUIZ_ID],
+      alsoCompleted: [READING_ID, SECOND_READING_ID],
+    });
+
+    await stopVideo(service);
+
+    expect(
+      service.progressRepository.updateProgress.mock.calls[0][3],
+    ).toMatchObject({currentItem: QUIZ_ID});
+  });
+
+  it('stops at a lesson before the quiz that is not completed', async () => {
+    const service = makeService({
+      sequence: [VIDEO_ID, READING_ID, SECOND_READING_ID, QUIZ_ID],
+      alsoCompleted: [READING_ID],
+    });
+
+    await stopVideo(service);
+
+    expect(
+      service.progressRepository.updateProgress.mock.calls[0][3],
+    ).toMatchObject({currentItem: SECOND_READING_ID});
+  });
+
+  it('goes to the next lesson when everything after is completed', async () => {
+    const service = makeService({
+      sequence: [VIDEO_ID, READING_ID, SECOND_READING_ID],
+      alsoCompleted: [READING_ID, SECOND_READING_ID],
+    });
+
+    await stopVideo(service);
+
+    expect(
+      service.progressRepository.updateProgress.mock.calls[0][3],
+    ).toMatchObject({currentItem: READING_ID});
   });
 
   it('refuses a rewatch stop with no open watch session', async () => {

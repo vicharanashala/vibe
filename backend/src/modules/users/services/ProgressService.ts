@@ -2499,7 +2499,7 @@ class ProgressService extends BaseService {
 
   /**
    * Closes the rewatch's watch time, checks enough of the video was watched,
-   * and moves the student on to the next item. Completion and percentage are
+   * and moves the student back to the quiz. Completion and percentage are
    * unchanged: the video was already counted.
    */
   private async finishRewatch(
@@ -2535,13 +2535,41 @@ class ProgressService extends BaseService {
       }
       this.validateWatchTime(item, stoppedWatchTime);
 
-      const nextItem = await this.getNextItemInSequence(
+      const followingItem = await this.getNextItemInSequence(
         courseVersion,
         moduleId,
         sectionId,
         itemId,
       );
-      if (!nextItem) return;
+      if (!followingItem) return;
+
+      // Lessons between the video and the quiz are already completed. A
+      // completed lesson can't be finished again, so stopping at one would
+      // strand the student before the quiz. A quiz only completes once
+      // passed, so this lands on the one still to pass.
+      let nextItem = followingItem;
+      while (
+        await this.progressRepository.isItemCompleted(
+          userId,
+          courseId,
+          courseVersionId,
+          nextItem.itemId,
+          cohortId,
+          session,
+        )
+      ) {
+        const after = await this.getNextItemInSequence(
+          courseVersion,
+          nextItem.moduleId,
+          nextItem.sectionId,
+          nextItem.itemId,
+        );
+        if (!after) {
+          nextItem = followingItem;
+          break;
+        }
+        nextItem = after;
+      }
 
       await this.progressRepository.updateProgress(
         userId,
