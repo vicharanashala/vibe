@@ -75,12 +75,15 @@ import { itemTypeMeta, ProgressBar } from '@/features/courses/course-ui';
 import {
   courseKeys,
   useCourseVersion,
+  useSectionItems,
   useCurrentPath,
   useEnrollments,
   useEthicsConsent,
   useFaceReference,
   useProgressPercentage,
+  type CourseVersion,
   type CurrentPath,
+  type SectionItem,
 } from '@/features/courses/queries';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -135,6 +138,7 @@ import {
 } from './incident-reporter';
 import { useAfterQuizSubmit } from './quiz-api';
 import { isLinearCourse, isOrderLocked } from './linear-progression';
+import { findNextLesson, type NextLesson } from './next-lesson';
 import { MODEL_CHECK_LABELS } from './proctoring/assets';
 import { DiagnosticsDialog } from './proctoring/diagnostics-view';
 import {
@@ -825,46 +829,115 @@ function BlockingNotice({
   );
 }
 
-/** Opens the next lesson the backend's progress points to (or the course page when done). */
-function useGoToNext(ref: LessonRef) {
+/** On a lesson already done, how long what's loaded about the course can be used to find the next one. */
+const REPLAY_STALE_MS = 5 * 60_000;
+
+/**
+ * Opens the lesson after this one. After finishing a lesson that's wherever the
+ * backend's progress now points. Replaying a completed lesson doesn't move that
+ * pointer (it stays at the furthest lesson, or the last one once the course is
+ * done), so then it's the next lesson in course order instead. Passing a quiz that
+ * finishes the course puts the pointer back on the first lesson, which counts the
+ * same way. With nothing left to open, it goes to the course page.
+ */
+function useGoToNext(ref: LessonRef, alreadyDone: boolean, isQuiz = false) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const settings = useCourseSettings(ref.courseId, ref.versionId);
+  const linear = isLinearCourse(settings.data);
+  // Loaded while the student is on the lesson, so Continue doesn't wait for it.
+  const { versionId: version, moduleId, sectionId } = ref;
+  useCourseVersion(alreadyDone ? version : '');
+  useSectionItems(version, moduleId, sectionId, alreadyDone);
   return useCallback(async () => {
-    const path = unwrap(
-      await api.GET(
-        '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path',
-        {
-          params: {
-            path: { courseId: ref.courseId, versionId: ref.versionId },
-          },
-        },
-      ),
-    ) as unknown as CurrentPath;
-    queryClient.setQueryData(
-      courseKeys.currentPath(ref.courseId, ref.versionId),
-      path,
-    );
-    const next = path?.item;
-    if (next && next.id !== ref.itemId && path.module && path.section) {
+    // Shares the request finishing the lesson just started, if there is one. On
+    // a lesson already done nothing has moved, so what's loaded will do.
+    const staleTime = alreadyDone ? REPLAY_STALE_MS : 0;
+    const path = await queryClient.fetchQuery({
+      queryKey: courseKeys.currentPath(ref.courseId, ref.versionId),
+      staleTime,
+      queryFn: async () =>
+        unwrap(
+          await api.GET(
+            '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path',
+            {
+              params: {
+                path: { courseId: ref.courseId, versionId: ref.versionId },
+              },
+            },
+          ),
+        ) as unknown as CurrentPath,
+    });
+    let next: NextLesson | null =
+      path?.item && path.module && path.section
+        ? {
+            moduleId: path.module.id,
+            sectionId: path.section.id,
+            itemId: path.item.id,
+          }
+        : null;
+
+    const { versionId } = ref;
+    const loadItems = (moduleId: string, sectionId: string) =>
+      queryClient.fetchQuery({
+        queryKey: courseKeys.sectionItems(versionId, moduleId, sectionId),
+        staleTime,
+        queryFn: async () =>
+          unwrap(
+            await api.GET(
+              '/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/items',
+              { params: { path: { versionId, moduleId, sectionId } } },
+            ),
+          ) as unknown as SectionItem[],
+      });
+    const isCompleted = async ({ moduleId, sectionId, itemId }: NextLesson) =>
+      Boolean((await loadItems(moduleId, sectionId)).find((i) => i._id === itemId)?.isCompleted);
+
+    if (alreadyDone || (isQuiz && next && (await isCompleted(next)))) {
+      const version = await queryClient.fetchQuery({
+        queryKey: courseKeys.version(versionId),
+        staleTime: REPLAY_STALE_MS,
+        queryFn: async () =>
+          unwrap(
+            await api.GET('/api/courses/versions/{versionId}', {
+              params: { path: { versionId } },
+            }),
+          ) as unknown as CourseVersion,
+      });
+      const following = await findNextLesson({
+        ref,
+        version,
+        linear,
+        currentItemId: path?.item?.id,
+        loadItems,
+      });
+      if (following) {
+        next = following;
+      } else if (next && (await isCompleted(next))) {
+        // Nothing after this one: go back only for a lesson still to be done.
+        next = null;
+      }
+    }
+
+    if (next && next.itemId !== ref.itemId) {
       await navigate({
         to: '/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId',
         params: {
           courseId: ref.courseId,
           versionId: ref.versionId,
-          moduleId: path.module.id,
-          sectionId: path.section.id,
-          itemId: next.id,
+          ...next,
         },
         search: { track: 'green' },
       });
     } else {
-      if (!next) toast.success('You’ve finished every lesson in this course.');
+      if (!path?.item)
+        toast.success('You’ve finished every lesson in this course.');
       await navigate({
         to: '/courses/$courseId/$versionId',
         params: { courseId: ref.courseId, versionId: ref.versionId },
       });
     }
-  }, [navigate, queryClient, ref]);
+  }, [alreadyDone, isQuiz, linear, navigate, queryClient, ref]);
 }
 
 /** Green-track quiz: the attempt's submission grades it and advances progress when passed. */
@@ -878,7 +951,7 @@ function GreenQuiz({
   progress: number;
 }) {
   const navigate = useNavigate();
-  const goToNext = useGoToNext(ref);
+  const goToNext = useGoToNext(ref, Boolean(item.isAlreadyWatched), true);
   const refresh = useAfterQuizSubmit();
   const watchItem = useRef<Promise<string> | null>(null);
   const [answering, setAnswering] = useState(false);
@@ -946,7 +1019,7 @@ function GreenFeedback({
   item: LessonItem;
   progress: number;
 }) {
-  const goToNext = useGoToNext(ref);
+  const goToNext = useGoToNext(ref, Boolean(item.isAlreadyWatched));
   const complete = useCompleteItem(ref);
   const fields = useMemo(
     () => schemaToFields(item.details.jsonSchema, item.details.uiSchema),
@@ -1202,8 +1275,6 @@ function GreenLesson({
   /** A proctoring violation is in effect — actually pause the video (not just dim it) and stop counting watch time. */
   blocked: boolean;
 }) {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const settings = useCourseSettings(ref.courseId, ref.versionId);
   const complete = useCompleteItem(ref);
   const watchItemId = useRef<string | null>(null);
@@ -1212,6 +1283,7 @@ function GreenLesson({
   const [playing, setPlaying] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const alreadyDone = Boolean(item.isAlreadyWatched);
+  const goToNext = useGoToNext(ref, alreadyDone);
   const showLockIfLocked = useShowLockIfLocked(ref);
 
   // Open a watch-time record for items not completed yet.
@@ -1257,41 +1329,7 @@ function GreenLesson({
           );
         await complete.mutateAsync(watchItemId.current);
       }
-      const path = unwrap(
-        await api.GET(
-          '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path',
-          {
-            params: {
-              path: { courseId: ref.courseId, versionId: ref.versionId },
-            },
-          },
-        ),
-      ) as unknown as CurrentPath;
-      queryClient.setQueryData(
-        courseKeys.currentPath(ref.courseId, ref.versionId),
-        path,
-      );
-      const next = path?.item;
-      if (next && next.id !== ref.itemId && path.module && path.section) {
-        await navigate({
-          to: '/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId',
-          params: {
-            courseId: ref.courseId,
-            versionId: ref.versionId,
-            moduleId: path.module.id,
-            sectionId: path.section.id,
-            itemId: next.id,
-          },
-          search: { track: 'green' },
-        });
-      } else {
-        if (!next)
-          toast.success('You’ve finished every lesson in this course.');
-        await navigate({
-          to: '/courses/$courseId/$versionId',
-          params: { courseId: ref.courseId, versionId: ref.versionId },
-        });
-      }
+      await goToNext();
     } catch (e) {
       showLockIfLocked(e);
       toast.error(
@@ -1301,7 +1339,7 @@ function GreenLesson({
     } finally {
       setFinishing(false);
     }
-  }, [alreadyDone, complete, navigate, queryClient, ref, startError]);
+  }, [alreadyDone, complete, goToNext, startError]);
 
   if (startError && OUT_OF_ORDER.test(startError)) {
     return (
