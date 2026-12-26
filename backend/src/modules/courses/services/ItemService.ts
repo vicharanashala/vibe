@@ -74,6 +74,17 @@ import { QuestionFactory } from '#root/modules/quizzes/classes/index.js';
 import { QuestionProcessor } from '#root/modules/quizzes/question-processing/QuestionProcessor.js';
 import { CourseSettingService, SETTING_TYPES, TimeSlotService } from '#root/modules/setting/index.js';
 
+/**
+ * Items sorted by their `order` (LexoRank). Same comparison as
+ * CourseVersionService.sortItemsByOrder, including its guard for legacy items
+ * with no `order`.
+ */
+function sortByOrder<T extends {order?: string}>(items: T[]): T[] {
+  return [...items].sort((a, b) =>
+    (a.order || '').localeCompare(b.order || ''),
+  );
+}
+
 @injectable()
 export class ItemService extends BaseService {
   constructor(
@@ -278,6 +289,10 @@ export class ItemService extends BaseService {
       const newItemDB = new ItemRef(item);
       // newItemDB._id = newItemDB._id.toString();
       itemsGroup.items.push(newItemDB);
+      // The new item's order was computed for its real position (e.g. via
+      // beforeItemId), so keep the stored array in that order instead of
+      // leaving the new item at the end, the same as moveItem does.
+      itemsGroup.items = sortByOrder(itemsGroup.items);
       itemsGroup.sectionId = new ObjectId(itemsGroup.sectionId);
 
       // Step 5b: Persist updated itemsGroup
@@ -389,6 +404,9 @@ export class ItemService extends BaseService {
       moduleId,
       sectionId,
     );
+    // Return items in their `order`, not stored array order: sections saved
+    // before createItem kept its array sorted can still be out of order.
+    itemsGroup.items = sortByOrder(itemsGroup.items);
 
     const course = await this.courseRepo.readVersion(versionId);
     if (!course) {
