@@ -70,17 +70,35 @@ export function voiceAssets(simd: boolean): ModelAsset[] {
   ];
 }
 
-export function gestureAssets(simd: boolean): ModelAsset[] {
+function visionRuntime(simd: boolean): ModelAsset[] {
   const name = simd ? 'vision_wasm_internal' : 'vision_wasm_nosimd_internal';
   return [
     // The package's static bundle, not jsDelivr's generated "+esm" build, whose bytes can change.
     { id: 'library', url: `${TASKS_VISION}/vision_bundle.mjs`, size: 881037 },
     { id: 'wasm-loader', url: `${TASKS_VISION}/wasm/${name}.js`, size: simd ? 205745 : 205752 },
     { id: 'wasm-binary', url: `${TASKS_VISION}/wasm/${name}.wasm`, size: simd ? 8689767 : 8554370 },
+  ];
+}
+
+export function gestureAssets(simd: boolean): ModelAsset[] {
+  return [
+    ...visionRuntime(simd),
     {
       id: 'model',
       url: 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
       size: 8373440,
+    },
+  ];
+}
+
+/** Checks a reference photo while it's being taken (open eyes, facing the screen). */
+export function facePhotoAssets(simd: boolean): ModelAsset[] {
+  return [
+    ...visionRuntime(simd),
+    {
+      id: 'model',
+      url: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+      size: 3758596,
     },
   ];
 }
