@@ -137,6 +137,23 @@ describe('Skipping a lesson', () => {
       roles: 'user',
     });
     registerTestUser('test-token', adminId, 'admin');
+
+    // The first writes create collections and indexes, which can hit MongoDB's
+    // short lock timeout. Wait until a course can be created.
+    await vi.waitFor(
+      () =>
+        request(app)
+          .post('/courses')
+          .set('Authorization', 'Bearer test-token')
+          .send({
+            name: 'Warm-up course',
+            description: 'Created before the tests start',
+            versionName: 'Version one',
+            versionDescription: 'First version',
+          })
+          .expect(201),
+      {timeout: 30000, interval: 250},
+    );
   }, 90000);
 
   const admin = (r: request.Test) =>
