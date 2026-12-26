@@ -247,6 +247,27 @@ export class UserRepository implements IUserRepository {
     );
   }
 
+  /**
+   * The check and the write are one operation, so two requests at once can't
+   * both save. Sending the same photo again (a retry) counts as saved.
+   */
+  async addFaceReference(
+    userId: string,
+    profileImage: string,
+    faceEmbedding: number[],
+  ): Promise<boolean> {
+    await this.init();
+    const result = await this.usersCollection.updateOne(
+      {
+        _id: new ObjectId(userId),
+        // No 128th number: nothing saved, or not a usable face embedding.
+        $or: [{'faceEmbedding.127': {$exists: false}}, {faceEmbedding}],
+      },
+      {$set: {profileImage, faceEmbedding}},
+    );
+    return result.matchedCount === 1;
+  }
+
   async getUsersByIds(ids: string[]): Promise<IUser[]> {
     await this.init();
     const objectIds = ids.map(id => new ObjectId(id));

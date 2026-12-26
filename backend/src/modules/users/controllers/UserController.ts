@@ -213,9 +213,9 @@ export class UserController {
   }
 
   @OpenAPI({
-    summary: 'Set or replace the current user face reference',
+    summary: 'Set the current user face reference',
     description:
-      'Stores a profile image and 128-length face embedding on the current user. Used when a student adds their face after initial signup.',
+      'Stores a profile image and 128-length face embedding on the current user. Used when a student adds their face after initial signup. A saved photo cannot be replaced until it is reset.',
   })
   @Authorized()
   @Patch('/me/face-reference')
@@ -226,7 +226,7 @@ export class UserController {
   ): Promise<void> {
     const token = req.headers.authorization?.split(' ')[1];
     const user = await this.authService.getCurrentUserFromToken(token);
-    await this.userService.updateFaceReference(
+    await this.userService.addFaceReference(
       user._id!.toString(),
       body.profileImage,
       body.faceEmbedding,

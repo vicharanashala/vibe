@@ -12,7 +12,7 @@ const VALID_ENROLLMENT_ROLES = ['STUDENT', 'INSTRUCTOR', 'MANAGER', 'TA', 'STAFF
  * an array; normalize defensively so an array-shaped value doesn't silently
  * fail a strict `=== 'admin'` check.
  */
-function normalizeGlobalRole(roles: unknown): 'admin' | 'user' {
+export function normalizeGlobalRole(roles: unknown): 'admin' | 'user' {
   const values = Array.isArray(roles) ? roles : [roles];
   return values.some(r => typeof r === 'string' && r.toLowerCase() === 'admin')
     ? 'admin'

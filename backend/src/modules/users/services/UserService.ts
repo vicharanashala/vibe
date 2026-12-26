@@ -64,6 +64,28 @@ export class UserService extends BaseService {
   });
   }
 
+  /**
+   * Saves a user's own face photo, when they have none yet. The face check
+   * compares against it, so a saved photo has to be reset by
+   * someone else first: otherwise a student could swap in a friend's face.
+   */
+  async addFaceReference(
+    userId: string,
+    profileImage: string,
+    faceEmbedding: number[],
+  ): Promise<void> {
+    const saved = await this.userRepo.addFaceReference(
+      userId,
+      profileImage,
+      faceEmbedding,
+    );
+    if (!saved) {
+      throw new ForbiddenError(
+        'You already have a face photo. Ask your teacher to reset it.',
+      );
+    }
+  }
+
   async updateFaceReference(
     userId: string,
     profileImage: string | null,

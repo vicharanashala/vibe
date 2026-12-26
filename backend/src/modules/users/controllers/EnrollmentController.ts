@@ -60,7 +60,10 @@ import {
   EnrollmentActions,
   getEnrollmentAbility,
 } from '../abilities/enrollmentAbilities.js';
-import {Ability} from '#root/shared/functions/AbilityDecorator.js';
+import {
+  Ability,
+  normalizeGlobalRole,
+} from '#root/shared/functions/AbilityDecorator.js';
 import {
   CohortScopeService,
   cohortScopeIds,
@@ -538,7 +541,7 @@ export class EnrollmentController {
   @OpenAPI({
     summary: 'Reset face reference for a student',
     description:
-      'Removes the faceEmbedding and profileImage from the user document, allowing the student to re-register their face.',
+      'Removes the faceEmbedding and profileImage from the user document, allowing the student to re-register their face. For site-wide admins, and for managers, instructors and TAs of the course. Only a site-wide admin may reset their own.',
   })
   @Authorized()
   @Post('/:userId/enrollments/courses/:courseId/versions/:versionId/reset-face')
@@ -550,6 +553,15 @@ export class EnrollmentController {
     @Req() req: Request,
   ): Promise<{message: string}> {
     const {userId, courseId, versionId} = params;
+
+    // The face check compares against this photo in every course. Someone who
+    // could clear their own could save another person's face instead.
+    if (
+      userId === user._id.toString() &&
+      normalizeGlobalRole(user.roles) !== 'admin'
+    ) {
+      throw new ForbiddenError('You cannot reset your own face photo');
+    }
 
     // Fetch enrollment to get the role for permission checking
     const enrollmentData = await this.enrollmentService.findAnyEnrollment(
