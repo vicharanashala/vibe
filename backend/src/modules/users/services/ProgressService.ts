@@ -959,6 +959,30 @@ class ProgressService extends BaseService {
     );
   }
 
+  /**
+   * Refuses an item, section or module that is not at that place in the course
+   * version. getNextItemInSequence returns null for an unknown place just as it
+   * does for the last item, so without this the course would look finished.
+   */
+  private async assertItemInCourseVersion(
+    courseVersion: ICourseVersion,
+    moduleId: string,
+    sectionId: string,
+    itemId: string,
+  ): Promise<void> {
+    const section = courseVersion.modules
+      ?.find(m => m.moduleId?.toString() === moduleId)
+      ?.sections?.find(s => s.sectionId?.toString() === sectionId);
+    const itemsGroup = section?.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(section.itemsGroupId.toString())
+      : null;
+    if (!itemsGroup?.items?.some(i => i._id?.toString() === itemId)) {
+      throw new BadRequestError(
+        'This lesson does not belong to the given module and section',
+      );
+    }
+  }
+
   private async isItemStrictModeEnabled(
     courseVersion: ICourseVersion | null | undefined,
     moduleId: string,
@@ -2637,7 +2661,6 @@ class ProgressService extends BaseService {
     attemptId?: string,
     isSkipped?: boolean,
     seekForwardEnabled?: boolean,
-    nextItemId?: string,
     cohortId?: string,
   ): Promise<void> {
     const [courseVersion, progress, item, linearProgressionEnabled] =
@@ -2667,6 +2690,13 @@ class ProgressService extends BaseService {
     if (!item) {
       throw new NotFoundError('Item not found');
     }
+
+    await this.assertItemInCourseVersion(
+      courseVersion,
+      moduleId,
+      sectionId,
+      itemId,
+    );
 
     /**
      * Idempotency guard: if the frontend retries this call (e.g. because a
@@ -2853,28 +2883,13 @@ class ProgressService extends BaseService {
       // ----------------------------------------------------
       // 2. DETERMINE NEXT ITEM
       // ----------------------------------------------------
-      let nextItem = null;
-
-      if (nextItemId) {
-        const nextItemEntity = await this.itemRepo.readItemById(nextItemId);
-
-        if (!nextItemEntity) {
-          throw new BadRequestError('Invalid next item');
-        }
-
-        nextItem = {
-          moduleId,
-          sectionId,
-          itemId: nextItemId,
-        };
-      } else {
-        nextItem = await this.getNextItemInSequence(
-          courseVersion,
-          moduleId,
-          sectionId,
-          itemId,
-        );
-      }
+      // Always the course's own order; a next item sent by the client is ignored.
+      let nextItem = await this.getNextItemInSequence(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      );
 
       let isCompleted = !nextItem;
 

@@ -78,6 +78,7 @@ function makeService({
     stopItemTrackingForItem: vi.fn().mockResolvedValue(closedSession),
     updateProgress: vi.fn().mockResolvedValue({completed: false}),
   };
+  service.assertItemInCourseVersion = async () => undefined;
   service.validateWatchTime = vi.fn();
   service.getNextItemInSequence = async () => ({
     moduleId: MODULE_ID,

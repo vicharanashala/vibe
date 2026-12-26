@@ -79,6 +79,7 @@ function makeService() {
   // The watch-duration / submission eligibility check is exercised by its
   // own tests elsewhere; stubbed here so this test is only about what
   // happens after a session is validly closeable.
+  service.assertItemInCourseVersion = async () => undefined;
   service.validateItemStopEligibility = async () => undefined;
 
   // Last item in the course, so isCompleted computes true without needing a
