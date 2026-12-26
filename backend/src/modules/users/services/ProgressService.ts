@@ -2964,11 +2964,25 @@ class ProgressService extends BaseService {
           completedItemsSet.add(itemId);
         }
 
-        const effectiveCompleted = Array.from(allCourseItemIdSet).filter(id =>
+        // Hidden and deleted items aren't shown and can't be completed
+        // (getCompletedItems leaves them out), so they don't count towards
+        // finishing. Counting them kept the course one item short forever.
+        const hiddenOrDeleted = new Set(
+          (
+            await this.progressRepository.getHiddenOrDeletedItems(
+              courseVersionId,
+              session,
+            )
+          ).map(i => i.itemId.toString()),
+        );
+        const requiredItemIds = Array.from(allCourseItemIdSet).filter(
+          id => !hiddenOrDeleted.has(id),
+        );
+        const effectiveCompleted = requiredItemIds.filter(id =>
           completedItemsSet.has(id),
         ).length;
 
-        isCompleted = effectiveCompleted >= totalCourseItems;
+        isCompleted = effectiveCompleted >= requiredItemIds.length;
 
         if (!isCompleted) {
           nextItem = await this.findFirstIncompleteItemInSequence(
