@@ -806,6 +806,41 @@ class ProgressService extends BaseService {
       throw new NotFoundError('Progress not found');
     }
 
+    const inReach = await this.isItemInReach(
+      progress,
+      userId,
+      courseId,
+      courseVersionId,
+      moduleId,
+      sectionId,
+      itemId,
+      cohort,
+    );
+    if (!inReach) {
+      throw new BadRequestError(
+        'ModuleId, sectionId and itemId do not match current progress',
+      );
+    }
+  }
+
+  /**
+   * Whether the student may work on this item now: it is completed, it is the
+   * current item, the item before it is completed, or the course or item
+   * doesn't enforce the order.
+   */
+  private async isItemInReach(
+    progress: IProgress,
+    userId: string,
+    courseId: string,
+    courseVersionId: string,
+    moduleId: string,
+    sectionId: string,
+    itemId: string,
+    cohort?: string,
+  ): Promise<boolean> {
+    // First, so work on the current item never needs the course settings.
+    if (progress.currentItem?.toString() === itemId) return true;
+
     // Check if item is completed directly in db.
     const isItemCompleted = await this.progressRepository.isItemCompleted(
       userId,
@@ -816,7 +851,7 @@ class ProgressService extends BaseService {
     );
 
     if (isItemCompleted) {
-      return;
+      return true;
     }
 
     // if linear progression is not enabled then also continue
@@ -826,7 +861,7 @@ class ProgressService extends BaseService {
         courseVersionId,
       );
     if (!linearProgressionEnabled) {
-      return;
+      return true;
     }
 
     // Accept the same conditions readItem accepts. readItem returns early on
@@ -838,39 +873,33 @@ class ProgressService extends BaseService {
     // -- only a manual pointer edit. Falling back to "is the previous item
     // completed" mirrors readItem's own step 5 exactly, so this opens no new
     // bypass beyond what already governs access to the item.
-    if (progress.currentItem.toString() !== itemId) {
-      const courseVersion = await this.courseRepo.readVersion(courseVersionId);
-      if (
-        !(await this.isItemStrictModeEnabled(
-          courseVersion,
-          moduleId,
-          sectionId,
-          itemId,
-        ))
-      ) {
-        return;
-      }
-      const previousItem = await this.getPreviousItemInSequence(
+    const courseVersion = await this.courseRepo.readVersion(courseVersionId);
+    if (
+      !(await this.isItemStrictModeEnabled(
         courseVersion,
         moduleId,
         sectionId,
         itemId,
-      );
-      const previousCompleted = previousItem
-        ? await this.progressRepository.isItemCompleted(
-            userId,
-            courseId,
-            courseVersionId,
-            previousItem.itemId,
-            cohort,
-          )
-        : true; // first item in sequence
-      if (!previousCompleted) {
-        throw new BadRequestError(
-          'ModuleId, sectionId and itemId do not match current progress',
-        );
-      }
+      ))
+    ) {
+      return true;
     }
+    const previousItem = await this.getPreviousItemInSequence(
+      courseVersion,
+      moduleId,
+      sectionId,
+      itemId,
+    );
+    const previousCompleted = previousItem
+      ? await this.progressRepository.isItemCompleted(
+          userId,
+          courseId,
+          courseVersionId,
+          previousItem.itemId,
+          cohort,
+        )
+      : true; // first item in sequence
+    return previousCompleted;
   }
 
   /**
@@ -2557,6 +2586,67 @@ class ProgressService extends BaseService {
         session,
       );
     });
+  }
+
+  /**
+   * Refuses to start a quiz the student hasn't reached yet, by the same rules
+   * as starting any other lesson. Course staff may start any quiz. A quiz
+   * outside a course version, or a caller without progress in it, is left to
+   * the caller's own checks.
+   */
+  async assertQuizInReach(
+    userId: string,
+    quizId: string,
+    cohortId?: string,
+  ): Promise<void> {
+    const group = await this.itemRepo.findItemsGroupByItemId(quizId);
+    const place = group && (await this.courseRepo.getItemGroupInfo(group._id));
+    if (!place) return;
+    const courseVersionId = place.courseVersionId.toString();
+    const courseVersion = await this.courseRepo.readVersion(courseVersionId);
+    if (!courseVersion) return;
+    const courseId = courseVersion.courseId.toString();
+
+    const enrollment = await this.enrollmentRepo.findEnrollment(
+      userId,
+      courseId,
+      courseVersionId,
+    );
+    if (enrollment && enrollment.role !== 'STUDENT') return;
+
+    // A cohort the student has no progress in must not skip the check.
+    let cohort = cohortId || undefined;
+    let progress = await this.progressRepository.findProgress(
+      userId,
+      courseId,
+      courseVersionId,
+      cohort,
+    );
+    if (!progress && cohort) {
+      cohort = undefined;
+      progress = await this.progressRepository.findProgress(
+        userId,
+        courseId,
+        courseVersionId,
+      );
+    }
+    if (!progress) return;
+
+    const inReach = await this.isItemInReach(
+      progress,
+      userId,
+      courseId,
+      courseVersionId,
+      place.moduleId.toString(),
+      place.sectionId.toString(),
+      quizId,
+      cohort,
+    );
+    if (!inReach) {
+      throw new ForbiddenError(
+        'Finish the lesson before this quiz to start it.',
+      );
+    }
   }
 
   /**
