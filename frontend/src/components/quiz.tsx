@@ -1152,6 +1152,9 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
       } else if (submissionResults?.gradingStatus === "FAILED") {
         setQuizPassed?.(0);
         setFailedRedirectCountdown(10);
+      } else if (submissionResults?.gradingStatus === "PENDING") {
+        // Held for an instructor's review: neither passed nor failed yet.
+        setFailedRedirectCountdown(null);
       } else {
         // Handle edge case where grading status is not available
         // Default to failed if we can't determine the status
@@ -1473,6 +1476,11 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
   }
   // Quiz completed
   if (quizCompleted) {
+    // Only descriptive answers, held for an instructor's review: there is no
+    // automatic score to show yet.
+    const isAwaitingReviewOnly =
+      submissionResults?.gradingStatus === 'PENDING' &&
+      !submissionResults?.totalMaxScore;
     // Special handling for empty quiz
     if (isEmptyQuiz) {
       return (
@@ -1521,7 +1529,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                   </Button>
                 )}
                 {/* Next Lesson Button-If user doesn't want to wait*/}
-                {onNext && (submissionResults?.gradingStatus !== "FAILED") && (
+                {onNext && (submissionResults?.gradingStatus !== "FAILED") && (submissionResults?.gradingStatus !== "PENDING") && (
                   <Button
                     onClick={async ()=>{
                         if(!isAlreadyWatched && (currentCourse!.itemId && !completedItemIdsRef.current.has(currentCourse!.itemId))){
@@ -1586,7 +1594,12 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
         </CardHeader>
         <CardContent className="space-y-6">
           {/* Score Display - only show if allowed */}
-          {showScoreAfterSubmission && (
+          {showScoreAfterSubmission && isAwaitingReviewOnly && (
+            <p className="text-center text-xl text-foreground">
+              Your answers have been submitted and will be reviewed by an instructor.
+            </p>
+          )}
+          {showScoreAfterSubmission && !isAwaitingReviewOnly && (
             <div className="text-center space-y-4">
               <div className="text-6xl font-bold text-primary drop-shadow-sm">
                 {submissionResults?.totalScore !== undefined && submissionResults?.totalMaxScore !== undefined
@@ -1616,7 +1629,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                   {submissionResults.gradingStatus === 'PENDING' && '⏳ Pending Review'}
                 </Badge>
               )}
-              {(submissionResults?.totalScore === submissionResults?.totalMaxScore) && (
+              {!isAwaitingReviewOnly && (submissionResults?.totalScore === submissionResults?.totalMaxScore) && (
                 <Badge variant="success" className="text-lg px-4 py-2 from-primary to-chart-2 mx-2">
                   Perfect Score! 🎉
                 </Badge>
@@ -1653,7 +1666,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                   )}
 
                   {/* Next Lesson Button - only for passed quizzes */}
-                  {onNext && (submissionResults?.gradingStatus !== "FAILED") && (
+                  {onNext && (submissionResults?.gradingStatus !== "FAILED") && (submissionResults?.gradingStatus !== "PENDING") && (
                     <Button
                       onClick={onNext}
                       disabled={isProgressUpdating}
@@ -1710,6 +1723,8 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                       questionFeedback
                         ? questionFeedback.status === 'CORRECT'
                           ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/20'
+                          : questionFeedback.status === 'PENDING'
+                            ? 'border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-950/20'
                           : questionFeedback.status === 'PARTIAL'
                             ? 'border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-950/20'
                             : 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/20'
@@ -1733,11 +1748,12 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                             {questionFeedback && (
                               <Badge variant={
                                 questionFeedback.status === 'CORRECT' ? 'default' :
-                                  questionFeedback.status === 'PARTIAL' ? 'secondary' :
+                                  questionFeedback.status === 'PARTIAL' || questionFeedback.status === 'PENDING' ? 'secondary' :
                                     'destructive'
                               }>
                                 {questionFeedback.status === 'CORRECT' ? '✓ Correct' :
                                   questionFeedback.status === 'PARTIAL' ? '◐ Partial' :
+                                    questionFeedback.status === 'PENDING' ? '⏳ Awaiting review' :
                                     '✗ Incorrect'}
                               </Badge>
                             )}
@@ -1746,10 +1762,13 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                         <div className='flex justify-center items-center'>
                           <Badge variant={
                             questionFeedback
-                              ? questionFeedback.status === 'CORRECT' ? 'default' : 'destructive'
+                              ? questionFeedback.status === 'CORRECT' ? 'default'
+                                : questionFeedback.status === 'PENDING' ? 'secondary' : 'destructive'
                               : hasAnswer ? 'secondary' : 'destructive'
                           }>
-                            {showScoreAfterSubmission && questionFeedback
+                            {showScoreAfterSubmission && questionFeedback?.status === 'PENDING'
+                              ? 'Not scored yet'
+                              : showScoreAfterSubmission && questionFeedback
                               ? `${questionFeedback.score}/${question.points} Points`
                               : hasAnswer ? `+${question.points}` : '0'
                             }
@@ -1841,7 +1860,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
                 </Button>
               )}
               {/* Next Lesson Button-If user doesn't want to wait*/}
-              {onNext && (submissionResults?.gradingStatus !== "FAILED") && (
+              {onNext && (submissionResults?.gradingStatus !== "FAILED") && (submissionResults?.gradingStatus !== "PENDING") && (
                 <Button
                   onClick={async ()=>{
                       if(!isAlreadyWatched && (currentCourse!.itemId && !completedItemIdsRef.current.has(currentCourse!.itemId))){

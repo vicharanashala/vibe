@@ -387,53 +387,64 @@ class AttemptService extends BaseService {
         .map(qd => qd.questionId.toString()),
     );
 
-    // Calculate totalMaxScore from graded questions in the attempt only
-    for (const questionDetail of attempt.questionDetails) {
-      if (questionDetail.source === 'STUDENT_GENERATED') continue;
-      const question = await this.questionService.getById(
-        questionDetail.questionId.toString(),
-        true,
-      );
-      totalMaxScore +=
-        typeof question.points === 'number' && question.points > 0
-          ? question.points
-          : 1;
+    // Grading is driven by the attempt's own questions: each graded (non-peer)
+    // question is scored at most once, from the answer submitted for it.
+    // Answers for questions outside the attempt are never graded (save()
+    // already rejects them; this keeps grading safe on its own).
+    const answersByQuestionId = new Map<string, IQuestionAnswer>();
+    for (const answer of answers ?? []) {
+      const id = answer?.questionId?.toString();
+      if (id && !answersByQuestionId.has(id)) {
+        answersByQuestionId.set(id, answer);
+      }
     }
 
+    // Descriptive (essay) questions are reviewed by an instructor, not graded
+    // automatically: they must still be answered, but are left out of the
+    // score and of pass/fail.
+    const reviewQuestionIds = new Set<string>();
 
-    // Now grade only the answered, graded (non-peer) questions
-    for (const answer of answers) {
-      if (peerQuestionIds.has(answer.questionId.toString())) continue;
-      const question = await this.questionService.getById(
-        answer.questionId.toString(),
-        true,
-      );
+    let requiredAnswerCount = 0;
+    let answeredCount = 0;
+    for (const questionDetail of attempt.questionDetails) {
+      if (questionDetail.source === 'STUDENT_GENERATED') continue;
+      requiredAnswerCount++;
+      const questionId = questionDetail.questionId.toString();
+      const question = await this.questionService.getById(questionId, true);
+      const needsReview = question.type === 'DESCRIPTIVE';
+      if (needsReview) {
+        reviewQuestionIds.add(questionId);
+      } else {
+        totalMaxScore +=
+          typeof question.points === 'number' && question.points > 0
+            ? question.points
+            : 1;
+      }
+
+      const answer = answersByQuestionId.get(questionId);
+      if (!answer) continue;
+      answeredCount++;
 
       // to get selected answers in text
       const selectedAnswerTexts = getSelectedItemTexts(question, answer.answer);
-
-      //Find parameter map for the question
-      const questionDetail = attempt.questionDetails.find(
-        qd => qd.questionId.toString() === answer.questionId.toString(),
-      );
-      const parameterMap = questionDetail?.parameterMap;
-      // answer.lotItemId.toString()
       const feedback: IQuestionAnswerFeedback = await new QuestionProcessor(
         question,
-      ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
+      ).grade(
+        answer.answer,
+        quiz,
+        questionDetail.parameterMap,
+        selectedAnswerTexts,
+      );
       const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
       feedbacks.push(res as IQuestionAnswerFeedback);
+      if (needsReview) continue;
       totalScore += feedback.score;
     }
 
-    // Completion check: every graded (non-peer) question must have an answer.
-    // Peer-contributed questions are optional and don't affect completion.
-    const requiredAnswerCount =
-      attempt.questionDetails.length - peerQuestionIds.size;
-    const submittedNonPeerAnswers = answers.filter(
-      a => !peerQuestionIds.has(a.questionId.toString()),
-    ).length;
-    if (submittedNonPeerAnswers != requiredAnswerCount) {
+    // Completion check: every graded (non-peer) question in the attempt must
+    // have an answer. Peer-contributed questions are optional and don't
+    // affect completion.
+    if (answeredCount !== requiredAnswerCount) {
       const result: IGradingResult = {
         gradingStatus: 'FAILED',
         overallFeedback: feedbacks,
@@ -449,17 +460,28 @@ class AttemptService extends BaseService {
       process.env.E2E_TESTING === 'true'?
       0 : quiz.details.passThreshold;
 
-    // If totalMaxScore is zero (e.g. quiz with only peer questions), treat as PASSED.
-    const passed =
-      totalMaxScore === 0 ||
-      totalScore / totalMaxScore >= effectivePassThreshold;
+    const pendingReview = reviewQuestionIds.size > 0;
+
+    // If totalMaxScore is zero (e.g. quiz with only peer questions), treat as
+    // PASSED - unless the quiz has descriptive questions, in which case
+    // nothing was graded automatically and the result waits for an instructor.
+    let gradingStatus: IGradingResult['gradingStatus'];
+    if (totalMaxScore === 0) {
+      gradingStatus = pendingReview ? 'PENDING' : 'PASSED';
+    } else {
+      gradingStatus =
+        totalScore / totalMaxScore >= effectivePassThreshold
+          ? 'PASSED'
+          : 'FAILED';
+    }
     const result: IGradingResult = {
-      gradingStatus: passed ? 'PASSED' : 'FAILED',
+      gradingStatus,
       overallFeedback: feedbacks,
       totalMaxScore,
       totalScore,
       gradedAt: new Date(),
       gradedBy: 'system',
+      ...(pendingReview ? {pendingReview: true} : {}),
     };
 
     return result;
@@ -809,7 +831,11 @@ class AttemptService extends BaseService {
     await this.submissionRepository.update(submissionId, { gradingResult });
 
     const isPassed = gradingResult.gradingStatus === "PASSED"
-    if (!isSkipped && (!isItemCompleted || isPassed)) {
+    // A PENDING result waits for an instructor's review (see
+    // QuizService.regradeSubmission): the learner is neither moved on nor
+    // sent back to the previous video.
+    const isPendingReview = gradingResult.gradingStatus === 'PENDING';
+    if (!isSkipped && !isPendingReview && (!isItemCompleted || isPassed)) {
       // Resolve the quiz's actual moduleId/sectionId rather than trusting
       // progress.currentModule/currentSection, which can be stale if the
       // student's cursor has drifted ahead via optimistic UI. Without this,
@@ -1126,6 +1152,36 @@ class AttemptService extends BaseService {
   });
 }
 
+  /**
+   * Every answer must refer to a question that belongs to this attempt, and
+   * each question may be answered at most once. Unanswered questions are
+   * allowed here (save can be partial); completeness is checked at grading.
+   */
+  private _assertAnswersMatchAttempt(
+    attempt: Pick<IAttempt, 'questionDetails'>,
+    answers: IQuestionAnswer[],
+  ): void {
+    if (!Array.isArray(answers)) {
+      throw new BadRequestError('Answers must be an array');
+    }
+    const attemptQuestionIds = new Set(
+      (attempt.questionDetails ?? []).map(qd => qd.questionId.toString()),
+    );
+    const seen = new Set<string>();
+    for (const answer of answers) {
+      const questionId = answer?.questionId?.toString();
+      if (!questionId || !attemptQuestionIds.has(questionId)) {
+        throw new BadRequestError(
+          'Each answer must belong to a question in this attempt',
+        );
+      }
+      if (seen.has(questionId)) {
+        throw new BadRequestError('Each question can be answered only once');
+      }
+      seen.add(questionId);
+    }
+  }
+
   async save(
     userId: string | ObjectId,
     quizId: string,
@@ -1175,6 +1231,10 @@ class AttemptService extends BaseService {
           throw new BadRequestError(
             'Attempt does not belong to the user or quiz',
           );
+        }
+
+        if (!isSkipped) {
+          this._assertAnswersMatchAttempt(attempt, answers);
         }
 
         // Update attempt

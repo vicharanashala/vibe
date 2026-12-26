@@ -8,45 +8,28 @@ import {ParameterMap} from '../tag-parser/tags/Tag.js';
 
 import {IGrader} from './interfaces/IGrader.js';
 
+export const DES_PENDING_REVIEW_FEEDBACK =
+  'Your answer has been recorded and will be reviewed by an instructor.';
+
 class DESQuestionGrader implements IGrader {
   constructor(readonly question: DESQuestion) {}
 
+  /**
+   * Descriptive answers are not graded automatically: they score 0 and are
+   * marked PENDING until an instructor reviews them (see AttemptService._grade,
+   * which leaves them out of pass/fail). If automated grading is added later,
+   * treat the learner's text as untrusted input to the grader.
+   */
   async grade(
     answer: IDESAnswer,
     quiz: QuizItem,
     parameterMap?: ParameterMap,
   ): Promise<IQuestionAnswerFeedback> {
-    const result = await this.evaluateAnswerWithLLM(
-      answer.answerText,
-      this.question.solutionText,
-    );
-
     return {
       questionId: this.question._id!,
-      status: result.status,
-      score: result.score,
-      answerFeedback: result.feedback,
-    };
-  }
-
-  /**
-   * Placeholder for LLM-based grading.
-   * Replace this logic with a call to your LLM service in the future.
-   */
-  private async evaluateAnswerWithLLM(
-    answerText: string,
-    solutionText: string,
-  ): Promise<{
-    status: 'CORRECT' | 'PARTIAL' | 'INCORRECT';
-    score: number;
-    feedback?: string;
-  }> {
-    // TODO: Integrate with LLM-based evaluation engine later
-    // This is a dummy placeholder response
-    return {
-      status: 'PARTIAL',
-      score: Math.round(this.question.points), // temporary arbitrary logic
-      feedback: 'Your answer was partially correct. LLM evaluation pending.',
+      status: 'PENDING',
+      score: 0,
+      answerFeedback: DES_PENDING_REVIEW_FEEDBACK,
     };
   }
 }

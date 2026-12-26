@@ -38,7 +38,7 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
   @Transform(StringToObjectId.transformer, {toClassOnly: true}) // Convert string -> ObjectId when deserializing
   questionId: string | ObjectId;
 
-  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
   score: number;
   answerFeedback?: string; // Optional feedback for the answer
 
@@ -49,7 +49,7 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
     answerFeedback,
   }: {
     questionId: string | ObjectId;
-    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+    status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
     score: number;
     answerFeedback?: string;
   }) {
