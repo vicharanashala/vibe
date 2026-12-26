@@ -1,6 +1,5 @@
-import { CameraIcon, RotateCcwIcon, ScanFaceIcon } from 'lucide-react';
+import { CameraIcon, CircleAlertIcon, CircleCheckIcon, RotateCcwIcon, ScanFaceIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import * as faceapi from '@vladmandic/face-api';
 
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -8,9 +7,35 @@ import { Spinner } from '@/components/ui/spinner';
 import { useUpdateFaceReference } from '@/features/courses/queries';
 
 import { progressPercent, progressText } from '../proctoring/format';
+import type { GroupProgress } from '../proctoring/model-loader';
 import { useReadiness } from '../proctoring/readiness';
 
-import { FACE_DETECTOR_OPTIONS, FACE_EMBEDDING_LENGTH, loadFaceModels } from './use-face-recognition';
+import { loadPhotoCheck, photoProblem, type FaceLook } from './face-photo-check';
+import { faceDistance, loadFaceModels, readFace, type FaceReading } from './use-face-recognition';
+
+// One press looks at a few moments of video, so a blink or a blurry frame
+// doesn't cost the student another try. Several good ones have to agree, and
+// their average is saved: steadier than any single frame.
+const CAPTURE_TRIES = 8;
+const CAPTURE_GAP_MS = 200;
+const GOOD_FRAMES = 3;
+const SAME_FACE_DISTANCE = 0.35;
+/** How sure the detector must be of the face; dark, backlit or blurred ones score lower. */
+const MIN_PHOTO_SCORE = 0.75;
+const TIP_INTERVAL_MS = 400;
+
+const UNCLEAR = 'Your face isn’t clear. Put a light in front of you, not behind you, and wipe the camera.';
+const HOLD_STILL = 'Hold still and look at the screen, then try again.';
+
+const RULES = ['Sit in good light, facing it', 'Look straight at the screen', 'Keep both eyes open', 'Only you in the picture'];
+
+function snapshot(video: HTMLVideoElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d', { willReadFrequently: true })!.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
 
 /**
  * One-time reference-photo capture for faceRecognition: this course needs a
@@ -34,21 +59,27 @@ export function FaceEnrollment({
   const modelsReady = readiness.state === 'ready';
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What to fix right now, before the photo is taken; undefined until the first look.
+  const [tip, setTip] = useState<string | null | undefined>(undefined);
+  const lookAt = useRef<((canvas: HTMLCanvasElement) => FaceLook) | null>(null);
   const [captured, setCaptured] = useState<{ dataUrl: string; embedding: number[] } | null>(null);
   const updateFaceReference = useUpdateFaceReference(courseId, versionId);
   const previewRef = useRef<HTMLVideoElement>(null);
 
+  // Retake shows a new preview element, which needs the camera connected again.
   useEffect(() => {
     if (previewRef.current) previewRef.current.srcObject = stream;
-  }, [stream]);
+  }, [stream, captured]);
 
   useEffect(() => {
     let cancelled = false;
     track.begin();
-    loadFaceModels((progress) => {
+    const onProgress = (progress: GroupProgress) => {
       if (!cancelled) track.progress(progress);
-    })
-      .then((loaded) => {
+    };
+    loadFaceModels(onProgress)
+      .then(async (loaded) => {
+        lookAt.current = await loadPhotoCheck(onProgress);
         if (cancelled) return;
         track.loaded(loaded);
         track.ready();
@@ -62,30 +93,52 @@ export function FaceEnrollment({
   }, [attempt, track]);
   const percent = progressPercent(readiness);
 
+  useEffect(() => {
+    if (!modelsReady || captured || capturing) return undefined;
+    const id = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.videoWidth === 0 || !lookAt.current) return;
+      try {
+        setTip(photoProblem(lookAt.current(snapshot(video))));
+      } catch {
+        // Frame not ready — look again next time.
+      }
+    }, TIP_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [modelsReady, captured, capturing, videoRef]);
+
   async function capture() {
     const video = videoRef.current;
-    if (!video || video.videoWidth === 0) return;
+    if (!video || video.videoWidth === 0 || !lookAt.current) return;
     setCapturing(true);
     setError(null);
     try {
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      // Same detector options as live recognition (use-face-recognition.ts) — a
-      // different inputSize/threshold here would align landmarks differently
-      // and could itself widen the distance between the reference and live checks.
-      const detection = await faceapi
-        .detectSingleFace(canvas, new faceapi.TinyFaceDetectorOptions(FACE_DETECTOR_OPTIONS))
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-
-      if (!detection?.descriptor || detection.descriptor.length !== FACE_EMBEDDING_LENGTH) {
-        setError('No clear face found. Face the camera directly in good light and try again.');
+      const good: (FaceReading & { canvas: HTMLCanvasElement })[] = [];
+      let problem = HOLD_STILL;
+      for (let i = 0; i < CAPTURE_TRIES && good.length < GOOD_FRAMES; i++) {
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, CAPTURE_GAP_MS));
+        const canvas = snapshot(video);
+        const found = photoProblem(lookAt.current(canvas));
+        const reading = found ? null : await readFace(canvas);
+        if (!reading || reading.score < MIN_PHOTO_SCORE) {
+          problem = found ?? UNCLEAR;
+          continue;
+        }
+        if (good.some((other) => faceDistance(other.embedding, reading.embedding) > SAME_FACE_DISTANCE)) {
+          problem = HOLD_STILL;
+          good.length = 0;
+        }
+        good.push({ ...reading, canvas });
+      }
+      if (good.length < GOOD_FRAMES) {
+        setError(problem);
         return;
       }
-      setCaptured({ dataUrl: canvas.toDataURL('image/jpeg', 0.9), embedding: Array.from(detection.descriptor) });
+      const best = good.reduce((a, b) => (b.score > a.score ? b : a));
+      setCaptured({
+        dataUrl: best.canvas.toDataURL('image/jpeg', 0.9),
+        embedding: best.embedding.map((_, i) => good.reduce((sum, g) => sum + g.embedding[i], 0) / good.length),
+      });
     } catch {
       setError('Couldn’t process that photo. Please try again.');
     } finally {
@@ -132,7 +185,25 @@ export function FaceEnrollment({
             {/* eslint-disable-next-line jsx-a11y/media-has-caption -- live self-view, not a media player */}
             <video ref={previewRef} autoPlay playsInline muted className="h-full w-full -scale-x-100 object-cover" />
           </div>
-          {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
+          {modelsReady && (
+            <p
+              aria-live="polite"
+              className={`mt-4 flex min-h-10 items-center gap-2 text-left text-sm font-medium ${tip === null ? 'text-primary' : 'text-amber-600'}`}
+            >
+              {tip === null ? <CircleCheckIcon className="size-4 shrink-0" aria-hidden /> : <CircleAlertIcon className="size-4 shrink-0" aria-hidden />}
+              {capturing ? 'Hold still…' : tip === null ? 'Looks good. Hold still and take the photo.' : (tip ?? 'Looking for your face…')}
+            </p>
+          )}
+          {error && !capturing && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              Photo not taken. {error}
+            </p>
+          )}
+          <ul className="mt-3 w-full max-w-64 list-disc space-y-1 pl-5 text-left text-xs text-muted-foreground">
+            {RULES.map((rule) => (
+              <li key={rule}>{rule}</li>
+            ))}
+          </ul>
           {readiness.state === 'failed' ? (
             <div className="mt-4 flex flex-col items-center gap-2">
               <p className="text-sm text-destructive">Couldn’t load face recognition: {readiness.error}</p>

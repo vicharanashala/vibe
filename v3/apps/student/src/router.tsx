@@ -26,7 +26,7 @@ import { CoursePage } from '@/features/courses/course-page';
 import { CoursesPage } from '@/features/courses/courses-page';
 import { ExplorePage } from '@/features/explore/explore-page';
 import { HomePage } from '@/features/home/home-page';
-import { LessonPage } from '@/features/learn/lesson-page';
+import { LessonPage, ProctoringSession } from '@/features/learn/lesson-page';
 import { parseTrack, readTrack } from '@/features/learn/tracks';
 import { LandingPage } from '@/features/landing/landing-page';
 import { OnboardingPage } from '@/features/onboarding/onboarding-page';
@@ -127,8 +127,18 @@ const learnRoute = createRoute({
   beforeLoad: ({ location }) => requireOnboardedUser(location),
   component: function LearnRoute() {
     const params = learnRoute.useParams();
-    const { track } = learnRoute.useSearch();
-    return <LessonPage key={`${params.itemId}:${track}`} {...params} track={track ?? readTrack(params.versionId)} />;
+    const search = learnRoute.useSearch();
+    const track = search.track ?? readTrack(params.versionId);
+    // The lesson remounts for each item; the session around it doesn't.
+    return (
+      <ProctoringSession
+        key={`${params.courseId}:${params.versionId}:${track}`}
+        courseId={params.courseId}
+        versionId={params.versionId}
+      >
+        <LessonPage key={`${params.itemId}:${track}`} {...params} track={track} />
+      </ProctoringSession>
+    );
   },
 });
 

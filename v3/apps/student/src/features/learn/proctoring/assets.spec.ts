@@ -7,6 +7,7 @@ import {
   FACE_DETECTION_MODEL,
   TASKS_AUDIO_VERSION,
   faceCountAssets,
+  facePhotoAssets,
   faceRecognitionAssets,
   gestureAssets,
   voiceAssets,
@@ -44,7 +45,7 @@ describe('proctoring model assets', () => {
   });
 
   it('gives every file a unique id and a size within each check', () => {
-    for (const list of [faceRecognitionAssets(), faceCountAssets(), voiceAssets(true), voiceAssets(false), gestureAssets(true), gestureAssets(false)]) {
+    for (const list of [faceRecognitionAssets(), faceCountAssets(), voiceAssets(true), voiceAssets(false), gestureAssets(true), gestureAssets(false), facePhotoAssets(true), facePhotoAssets(false)]) {
       expect(new Set(list.map((a) => a.id)).size).toBe(list.length);
       expect(list.every((a) => typeof a.size === 'number' && a.size > 0)).toBe(true);
     }

@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { courseKeys } from '@/features/courses/queries';
+import { queryClient } from '@/lib/query-client';
 import { renderApp } from '@/test/render-app';
 import { api, fixtures, ok, resetSession, signInStudent } from '@/test/session';
 
@@ -14,6 +16,7 @@ vi.mock('@/lib/api', () => import('@/test/session').then((m) => m.apiModule));
 const checks = vi.hoisted(() => ({
   faceCount: { readiness: null as unknown, retry: vi.fn(), count: 1 },
   voice: { readiness: null as unknown, retry: vi.fn() },
+  recognition: 'matched',
 }));
 vi.mock('./detectors/use-face-count-detector', () => ({
   useFaceCountDetector: (_ref: unknown, enabled: boolean) => ({
@@ -28,6 +31,10 @@ vi.mock('./detectors/use-voice-detector', () => ({
     readiness: enabled ? checks.voice.readiness : { state: 'ready' },
     retry: checks.voice.retry,
   }),
+}));
+vi.mock('./detectors/use-face-recognition', async (orig) => ({
+  ...(await orig<object>()),
+  useFaceRecognition: () => ({ status: checks.recognition, readiness: { state: 'ready' }, retry: vi.fn() }),
 }));
 
 const loader = vi.hoisted(() => ({ clearProctoringCache: vi.fn(async () => undefined), clearAppFiles: vi.fn(async () => undefined) }));
@@ -56,8 +63,9 @@ function lessonWith(...detectors: string[]) {
   );
 }
 
+const track = { readyState: 'live', muted: false, addEventListener: vi.fn(), stop: vi.fn() };
 function liveCamera() {
-  const track = { readyState: 'live', muted: false, addEventListener: vi.fn(), stop: vi.fn() };
+  track.stop.mockClear();
   const stream = { getVideoTracks: () => [track], getAudioTracks: () => [track], getTracks: () => [track, track] };
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
@@ -75,6 +83,7 @@ beforeEach(() => {
   checks.faceCount.readiness = READY;
   checks.faceCount.count = 1;
   checks.voice.readiness = READY;
+  checks.recognition = 'matched';
   checks.faceCount.retry.mockClear();
   checks.voice.retry.mockClear();
 });
@@ -174,11 +183,146 @@ describe('proctored lesson setup', () => {
     expect(within(notice).getByLabelText('Your camera preview')).toBeInTheDocument();
   });
 
+  it('never offers someone who doesn’t match a way to save their own photo', async () => {
+    checks.recognition = 'mismatched';
+    lessonWith('cameraMic', 'faceRecognition');
+    const base = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === '/api/users/me/face-reference'
+        ? ok({ label: 'Student', profileImage: null, faceEmbedding: Array(128).fill(0) })
+        : base(p, ...rest),
+    );
+    renderApp(lessonUrl);
+    const notice = within(await screen.findByRole('alertdialog', { name: 'Face doesn’t match' }));
+    expect(notice.getByText(/ask your teacher to reset your reference photo/)).toBeInTheDocument();
+    expect(notice.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('shows no setup and opens no camera in study mode', async () => {
     lessonWith('faceCountDetection', 'voiceDetection');
     renderApp(`${lessonUrl}?track=blue`);
     expect(await screen.findByRole('heading', { name: fixtures.itemBlog.item.name })).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Proctoring setup' })).not.toBeInTheDocument();
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe('proctoring session', () => {
+  const CURRENT_PATH = '/api/users/progress/courses/{courseId}/versions/{versionId}/current-path';
+  const REFERENCE = '/api/users/me/face-reference';
+  const nextUrl = lessonUrl.replace(path.item.id, 'next-item');
+
+  /** The usual lesson, then one called "Next lesson" with its own checks. */
+  function twoLessons(first: string[], second: string[]) {
+    lessonWith(...first);
+    const base = api.GET.getMockImplementation()!;
+    const next = structuredClone(fixtures.itemBlog);
+    next.item._id = 'next-item';
+    next.item.name = 'Next lesson';
+    for (const d of next.item.proctoringDetectors) d.settings.enabled = second.includes(d.detectorName);
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === CURRENT_PATH && movedOn) return ok(movedPath);
+      const itemId = (rest[0] as { params?: { path?: { itemId?: string } } })?.params?.path?.itemId;
+      if (p === ITEM && itemId === 'next-item') return ok(next);
+      if (p === REFERENCE) return ok({ label: 'Student', profileImage: null, faceEmbedding: Array(128).fill(0) });
+      return base(p, ...rest);
+    });
+  }
+  const movedPath = { ...path, item: { ...path.item, id: 'next-item' } };
+  let movedOn = false;
+  beforeEach(() => {
+    movedOn = false;
+  });
+  async function openFirst() {
+    const { router } = renderApp(lessonUrl);
+    await screen.findByLabelText('Your camera');
+    await screen.findByRole('button', { name: 'Continue' });
+    return router;
+  }
+  /** What Continue does once the lesson is saved: store the new progress pointer, then open that lesson. */
+  async function goNext(router: Awaited<ReturnType<typeof openFirst>>) {
+    movedOn = true;
+    await act(async () => {
+      queryClient.setQueryData(courseKeys.currentPath(enrollment.courseId, enrollment.courseVersionId), movedPath);
+      await router.navigate({ to: nextUrl });
+    });
+  }
+
+  it('plays the video the checks read frames from, and keeps it rendered', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    twoLessons(['faceRecognition'], []);
+    await openFirst();
+    const capture = screen.getByTestId('proctoring-capture');
+    expect(play.mock.instances).toContain(capture);
+    expect(capture).not.toHaveClass('hidden');
+    play.mockRestore();
+  });
+
+  it('keeps the camera and face match going into the next lesson, with no setup again', async () => {
+    twoLessons(['faceRecognition'], ['faceRecognition']);
+    const router = await openFirst();
+    const capture = screen.getByTestId('proctoring-capture');
+    await goNext(router);
+    expect(await screen.findByRole('heading', { name: 'Next lesson' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Continue' });
+    expect(screen.getByTestId('proctoring-capture')).toBe(capture);
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(api.GET.mock.calls.filter(([p]) => p === REFERENCE)).toHaveLength(1);
+    expect(screen.queryByRole('list', { name: 'Proctoring setup' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the camera on however long the next lesson takes to load', async () => {
+    twoLessons(['faceRecognition'], ['faceRecognition']);
+    const base = api.GET.getMockImplementation()!;
+    let arrive!: () => void;
+    const slow = new Promise<void>((resolve) => (arrive = resolve));
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      const itemId = (rest[0] as { params?: { path?: { itemId?: string } } })?.params?.path?.itemId;
+      if (p === ITEM && itemId === 'next-item') await slow;
+      return base(p, ...rest);
+    });
+    const router = await openFirst();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await goNext(router);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByLabelText('Your camera')).toBeInTheDocument();
+      expect(track.stop).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+    arrive();
+    expect(await screen.findByRole('heading', { name: 'Next lesson' })).toBeInTheDocument();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the next lesson blocked when someone else sat down while it was loading', async () => {
+    twoLessons(['faceRecognition'], ['faceRecognition']);
+    const router = await openFirst();
+    checks.recognition = 'mismatched';
+    await goNext(router);
+    expect(await screen.findByRole('alertdialog', { name: 'Face doesn’t match' })).toBeInTheDocument();
+    expect(screen.getByText('Continue').closest('button')).toBeDisabled();
+  });
+
+  it('turns the camera off when the next lesson has no checks', async () => {
+    twoLessons(['faceRecognition'], []);
+    const router = await openFirst();
+    await goNext(router);
+    expect(await screen.findByRole('heading', { name: 'Next lesson' })).toBeInTheDocument();
+    await waitFor(() => expect(track.stop).toHaveBeenCalled());
+    expect(screen.queryByLabelText('Your camera')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['going back to the course page', `/courses/${enrollment.courseId}/${enrollment.courseVersionId}`],
+    ['switching to study mode', `${lessonUrl}?track=blue`],
+  ])('turns the camera off when %s', async (_name, to) => {
+    twoLessons(['faceRecognition'], []);
+    const router = await openFirst();
+    await act(() => router.navigate({ to }));
+    await waitFor(() => expect(track.stop).toHaveBeenCalled());
+    expect(screen.queryByLabelText('Your camera')).not.toBeInTheDocument();
   });
 });
