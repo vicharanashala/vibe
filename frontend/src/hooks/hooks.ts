@@ -1823,7 +1823,8 @@ export function useCourseVersionEnrollments(
   enabled: boolean = true,
   filter: 'STUDENT' | 'OTHER',
   statusTab: 'ACTIVE' | "INACTIVE",
-  cohort?: string
+  cohort?: string,
+  keepPrevious: boolean = false
 ): {
   data: components['schemas']['CourseVersionEnrollmentResponse'] | undefined,
   isLoading: boolean,
@@ -1840,7 +1841,8 @@ export function useCourseVersionEnrollments(
         query: { page, limit, search, sortBy, sortOrder, filter, statusTab, cohort },
       },
       enabled: enabled && !!courseId && !!courseVersionId,
-    }
+    },
+    keepPrevious ? { placeholderData: (prev: any) => prev } : undefined
   );
 
   return {

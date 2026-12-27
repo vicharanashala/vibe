@@ -174,15 +174,24 @@ function TimeSlotsModal({ isOpen, onClose, courseId, courseVersionId }: TimeSlot
     derivedPerSlotCap: number;
   } | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [hoursSearchQuery, setHoursSearchQuery] = useState("");
+  const [bookingsSearchQuery, setBookingsSearchQuery] = useState("");
+  const [debouncedHoursSearch, setDebouncedHoursSearch] = useState("");
+  const [debouncedBookingsSearch, setDebouncedBookingsSearch] = useState("");
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery);
+      setDebouncedHoursSearch(hoursSearchQuery);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [hoursSearchQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedBookingsSearch(bookingsSearchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [bookingsSearchQuery]);
 
   // Hooks
   const { data: timeSlotsData, refetch: refetchTimeSlots } = useGetTimeSlots(
@@ -335,46 +344,85 @@ function TimeSlotsModal({ isOpen, onClose, courseId, courseVersionId }: TimeSlot
     }
   };
 
-  // Get enrolled students for selection
+  // Get enrolled students for each picker independently so typing in one does
+  // not reset or filter the other.
   const {
-    data: enrollmentsData,
-    isLoading: enrollmentsLoading,
-    error: enrollmentsError,
+    data: hoursEnrollmentsData,
+    isLoading: hoursEnrollmentsLoading,
+    isRefetching: hoursEnrollmentsRefetching,
+    error: hoursEnrollmentsError,
   } = useCourseVersionEnrollments(
     courseId && courseId.length === 24 ? courseId : undefined,
     courseVersionId && courseVersionId.length === 24 ? courseVersionId : undefined,
     1,
     30, // Limit to 30 results to prevent timeout
-    debouncedSearch,
+    debouncedHoursSearch,
     "name",
     "asc",
     true,
     "STUDENT",
-    "ACTIVE"
+    "ACTIVE",
+    undefined,
+    true // keepPrevious — retain last results while the new search loads
   );
 
-  const enrolledStudents = enrollmentsData?.enrollments || [];
+  const {
+    data: bookingsEnrollmentsData,
+    isLoading: bookingsEnrollmentsLoading,
+    isRefetching: bookingsEnrollmentsRefetching,
+    error: bookingsEnrollmentsError,
+  } = useCourseVersionEnrollments(
+    courseId && courseId.length === 24 ? courseId : undefined,
+    courseVersionId && courseVersionId.length === 24 ? courseVersionId : undefined,
+    1,
+    30, // Limit to 30 results to prevent timeout
+    debouncedBookingsSearch,
+    "name",
+    "asc",
+    true,
+    "STUDENT",
+    "ACTIVE",
+    undefined,
+    true // keepPrevious — retain last results while the new search loads
+  );
 
-  // Build {id,label} options for the student pickers with a robust label:
+  // Build {id,label} option lists for each picker with a robust label:
   // "First Last — email", falling back to email, then the id, when a name is
   // missing. Keeps the picker usable even for accounts with blank names.
-  const studentOptions = enrolledStudents
-    .filter((enr: any) => enr.user)
-    .map((enr: any) => {
-      const name = `${enr.user.firstName ?? ""} ${enr.user.lastName ?? ""}`.trim();
-      const label = name
-        ? enr.user.email
-          ? `${name} — ${enr.user.email}`
-          : name
-        : enr.user.email || enr.user._id;
-      return { id: enr.user._id, label };
-    });
+  const buildOptions = (enrollments: any[]) =>
+    enrollments
+      .filter((enr: any) => enr.user)
+      .map((enr: any) => {
+        const name = `${enr.user.firstName ?? ""} ${enr.user.lastName ?? ""}`.trim();
+        const label = name
+          ? enr.user.email
+            ? `${name} — ${enr.user.email}`
+            : name
+          : enr.user.email || enr.user._id;
+        return { id: enr.user._id, label };
+      });
+
+  const hoursStudentOptions = buildOptions(hoursEnrollmentsData?.enrollments || []);
+  const bookingsStudentOptions = buildOptions(bookingsEnrollmentsData?.enrollments || []);
+
+  // isRefetching is true during background re-fetches with placeholderData, so
+  // use that for the spinner rather than isLoading (which stays false when stale
+  // data is shown). isLoading is only true on a genuinely empty cache (first
+  // load), which is fine to show as a loading state.
+  const hoursPickerLoading = hoursEnrollmentsLoading || hoursEnrollmentsRefetching;
+  const bookingsPickerLoading = bookingsEnrollmentsLoading || bookingsEnrollmentsRefetching;
 
   // Placeholder for the typeahead pickers — reflects an error/empty state so an
   // empty picker is never silent (loading is handled inside StudentPicker).
-  const studentPlaceholder = enrollmentsError
+  const hoursStudentPlaceholder = hoursEnrollmentsError
     ? "Failed to load students"
-    : studentOptions.length === 0
+    : hoursStudentOptions.length === 0
+      ? "No students found"
+      : "Search students by name or email…";
+
+  const bookingsStudentPlaceholder = bookingsEnrollmentsError
+    ? "Failed to load students"
+    : bookingsStudentOptions.length === 0
       ? "No students found"
       : "Search students by name or email…";
 
@@ -968,12 +1016,12 @@ function TimeSlotsModal({ isOpen, onClose, courseId, courseVersionId }: TimeSlot
                           <Label className="text-xs">Student</Label>
                           <div className="mt-1">
                             <StudentPicker
-                              options={studentOptions}
+                              options={hoursStudentOptions}
                               value={extendStudentId}
                               onChange={setExtendStudentId}
-                              onSearchChange={setSearchQuery}
-                              loading={enrollmentsLoading}
-                              placeholder={studentPlaceholder}
+                              onSearchChange={setHoursSearchQuery}
+                              loading={hoursPickerLoading}
+                              placeholder={hoursStudentPlaceholder}
                             />
                           </div>
                         </div>
@@ -1018,12 +1066,12 @@ function TimeSlotsModal({ isOpen, onClose, courseId, courseVersionId }: TimeSlot
                           <Label className="text-xs">Student</Label>
                           <div className="mt-1">
                             <StudentPicker
-                              options={studentOptions}
+                              options={bookingsStudentOptions}
                               value={grantBookingsStudentId}
                               onChange={setGrantBookingsStudentId}
-                              onSearchChange={setSearchQuery}
-                              loading={enrollmentsLoading}
-                              placeholder={studentPlaceholder}
+                              onSearchChange={setBookingsSearchQuery}
+                              loading={bookingsPickerLoading}
+                              placeholder={bookingsStudentPlaceholder}
                             />
                           </div>
                         </div>
