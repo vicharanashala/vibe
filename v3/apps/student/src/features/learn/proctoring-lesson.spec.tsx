@@ -174,6 +174,17 @@ describe('proctored lesson setup', () => {
     expect(within(notice).getByLabelText('Your camera preview')).toBeInTheDocument();
   });
 
+  it('plays the video the checks read frames from, and keeps it rendered', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    lessonWith('faceCountDetection');
+    renderApp(lessonUrl);
+    await screen.findByLabelText('Your camera');
+    const capture = screen.getByTestId('proctoring-capture');
+    expect(play.mock.instances).toContain(capture);
+    expect(capture).not.toHaveClass('hidden');
+    play.mockRestore();
+  });
+
   it('shows no setup and opens no camera in study mode', async () => {
     lessonWith('faceCountDetection', 'voiceDetection');
     renderApp(`${lessonUrl}?track=blue`);

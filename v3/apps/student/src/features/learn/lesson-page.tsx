@@ -426,7 +426,13 @@ function useProctoring(
   // from CameraBubble's own self-view video, which isn't exposed as a ref.
   const captureRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    if (captureRef.current) captureRef.current.srcObject = camera.stream;
+    const video = captureRef.current;
+    if (!video) return;
+    video.srcObject = camera.stream;
+    // Chrome never autoplays a muted video that isn't rendered, and an unplayed
+    // one only ever gives black frames. So it's kept rendered (see its class
+    // below) and started here rather than left to autoplay.
+    if (camera.stream) void video.play()?.catch(() => undefined);
   }, [camera.stream]);
 
   const isBlurry = useBlurDetector(captureRef, needsBlur && cameraReady);
@@ -594,7 +600,8 @@ function useProctoring(
             autoPlay
             playsInline
             muted
-            className="hidden"
+            data-testid="proctoring-capture"
+            className="pointer-events-none fixed bottom-0 left-0 size-px opacity-0"
             aria-hidden="true"
           />
           <CameraBubble stream={camera.stream} />
