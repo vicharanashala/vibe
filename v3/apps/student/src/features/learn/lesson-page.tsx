@@ -18,12 +18,16 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { toast } from 'sonner';
 
@@ -99,6 +103,7 @@ import { useVoiceDetector } from './detectors/use-voice-detector';
 import {
   heartbeat,
   isDetectorEnabled,
+  isProctored,
   startItem,
   toSeconds,
   unsupportedDetectors,
@@ -125,7 +130,11 @@ import {
   type StudyModeSource,
 } from '@/features/study-mode/study-mode';
 import { QuizRunner } from './quiz';
-import { useIncidentReporter } from './incident-reporter';
+import {
+  useIncidentReporter,
+  type IncidentReportTarget,
+  type ReportedIncident,
+} from './incident-reporter';
 import { useAfterQuizSubmit } from './quiz-api';
 import { isLinearCourse, isOrderLocked } from './linear-progression';
 import { MODEL_CHECK_LABELS } from './proctoring/assets';
@@ -180,7 +189,9 @@ export function LessonPage({ track, ...ref }: LessonProps) {
     </LessonFrame>
   );
 
-  if (lesson.isPending || consent.isPending || enrollments.isPending) {
+  const loading = lesson.isPending || consent.isPending || enrollments.isPending;
+  useLessonLoading(loading);
+  if (loading) {
     return frame(
       <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-10">
         <Skeleton className="h-8 w-1/2" />
@@ -322,12 +333,11 @@ function GreenGate({
   // Hooks must run unconditionally — don't gate this call behind the early
   // returns below. Instead it takes its own `enabled` flag, so a lesson that's
   // still loading or locked never opens the camera for content it isn't showing.
-  const { blocked, overlay } = useProctoring(
-    item.proctoringDetectors,
-    ref.courseId,
-    ref.versionId,
-    !pending && !isLocked,
+  useLessonLoading(pending);
+  const blocked = useProctoredLesson(
     ref.itemId,
+    item.proctoringDetectors,
+    !pending && !isLocked,
   );
 
   if (pending)
@@ -377,31 +387,156 @@ function GreenGate({
           />
         )}
       </div>
-      {overlay}
     </>
   );
 }
 
+interface ProctoredLesson {
+  itemId: string;
+  detectors: DetectorSetting[] | undefined;
+}
+
+interface ProctoringSessionValue {
+  /** The lesson the checks currently apply to; null between lessons. */
+  openItemId: string | null;
+  blocked: boolean;
+  open: (lesson: ProctoredLesson) => void;
+  /** The lesson closed: hold the camera and checks for the next one. */
+  close: () => void;
+  /** Whether the next lesson is still loading: however long that takes, the camera stays on. */
+  setLoading: (loading: boolean) => void;
+}
+
+const ProctoringSessionContext = createContext<ProctoringSessionValue | null>(
+  null,
+);
+
+/** How long the camera stays on once it's clear the next lesson isn't opening. */
+const BETWEEN_LESSONS_MS = 10_000;
+
 /**
- * Runs every proctoring detector this build supports for the duration of a
- * green-track lesson. Detectors not in SUPPORTED_DETECTORS (queries.ts) never
- * reach here — the caller already blocked the lesson for those. Returns
- * `blocked` (so the caller can both dim the UI and actually pause playback)
- * and `overlay` (the camera bubble / block notices / enrollment dialog to
- * render alongside, not inside, the dimmed content).
+ * One sitting of a course in strict mode. It sits above the lesson page, which
+ * remounts for every lesson, so moving to the next lesson keeps the camera,
+ * microphone, loaded checks and face match instead of starting them all again.
+ * Leaving the lessons (or switching to study mode) unmounts it, which turns
+ * everything off; so does opening a lesson that has no checks.
+ */
+export function ProctoringSession({
+  courseId,
+  versionId,
+  children,
+}: {
+  courseId: string;
+  versionId: string;
+  children: ReactNode;
+}) {
+  // The last lesson opened. Kept between lessons, so its checks stay running.
+  const [lesson, setLesson] = useState<ProctoredLesson | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const { blocked, overlay } = useProctoring(
+    lesson,
+    isOpen,
+    courseId,
+    versionId,
+  );
+
+  const open = useCallback((next: ProctoredLesson) => {
+    setLesson(next);
+    setIsOpen(true);
+  }, []);
+  const close = useCallback(() => setIsOpen(false), []);
+
+  // The next lesson never opened (it's locked, failed to load, or needs
+  // something first). Not at once: the locked screen can show for a moment on
+  // the way to a lesson that does open.
+  useEffect(() => {
+    if (isOpen || loading || !lesson) return undefined;
+    const id = window.setTimeout(() => setLesson(null), BETWEEN_LESSONS_MS);
+    return () => window.clearTimeout(id);
+  }, [isOpen, loading, lesson]);
+
+  const openItemId = isOpen && lesson ? lesson.itemId : null;
+  const value = useMemo(
+    () => ({ openItemId, blocked, open, close, setLoading }),
+    [openItemId, blocked, open, close],
+  );
+  return (
+    <ProctoringSessionContext.Provider value={value}>
+      {children}
+      {overlay}
+    </ProctoringSessionContext.Provider>
+  );
+}
+
+/** Tells the session this lesson is still loading, so the camera isn't turned off meanwhile. */
+function useLessonLoading(loading: boolean) {
+  const setLoading = useContext(ProctoringSessionContext)?.setLoading;
+  useLayoutEffect(() => {
+    if (!loading || !setLoading) return undefined;
+    setLoading(true);
+    return () => setLoading(false);
+  }, [loading, setLoading]);
+}
+
+/**
+ * Applies the session's checks to this lesson while it's open. Returns whether
+ * the lesson is blocked, so the caller can both dim the UI and pause playback.
+ */
+function useProctoredLesson(
+  itemId: string,
+  detectors: DetectorSetting[] | undefined,
+  /** False while it's still loading or locked: the camera is never turned on for that. */
+  ready: boolean,
+): boolean {
+  const session = useContext(ProctoringSessionContext);
+  if (!session)
+    throw new Error('Strict lessons must be inside a ProctoringSession');
+  const { openItemId, blocked, open, close } = session;
+  // Layout effects, so the lesson is never painted before its checks apply.
+  useLayoutEffect(() => {
+    if (ready) open({ itemId, detectors });
+  }, [ready, itemId, detectors, open]);
+  useLayoutEffect(() => close, [close]);
+  return openItemId === itemId ? blocked : isProctored(detectors);
+}
+
+/** Files incidents under one lesson; keyed by lesson, so each one reports afresh. */
+function IncidentReporter({
+  target,
+  videoRef,
+  active,
+  enabled,
+}: {
+  target: IncidentReportTarget;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  active: Partial<Record<ReportedIncident, boolean>>;
+  enabled: boolean;
+}) {
+  useIncidentReporter(target, videoRef, active, enabled);
+  return null;
+}
+
+/**
+ * Runs every proctoring detector this build supports for a strict-mode
+ * session. Detectors not in SUPPORTED_DETECTORS (queries.ts) never reach here
+ * — LessonPage already blocked the lesson for those. Returns `blocked` and
+ * `overlay` (the camera bubble / block notices / enrollment dialog to render
+ * alongside, not inside, the dimmed content).
  */
 function useProctoring(
-  detectors: DetectorSetting[] | undefined,
+  /** The open lesson, or the last one while the next loads. */
+  lesson: ProctoredLesson | null,
+  /** False between lessons: the checks keep running, but nothing is shown or reported. */
+  isOpen: boolean,
   courseId: string,
   versionId: string,
-  /** False while the lesson itself isn't being shown yet (still loading / locked) — no camera prompt for content the student can't see. */
-  enabled: boolean,
-  /** The lesson incidents are filed under. */
-  itemId: string,
 ): { blocked: boolean; overlay: ReactNode } {
+  const enabled = lesson !== null;
+  const detectors = lesson?.detectors;
   const needsCamera = enabled && isDetectorEnabled(detectors, 'cameraMic');
   const needsRightClickBlock =
-    enabled && isDetectorEnabled(detectors, 'rightClickDisabled');
+    isOpen && isDetectorEnabled(detectors, 'rightClickDisabled');
   const needsBlur = enabled && isDetectorEnabled(detectors, 'blurDetection');
   const needsGesture =
     enabled && isDetectorEnabled(detectors, 'handGestureDetection');
@@ -445,7 +580,24 @@ function useProctoring(
   const faceCountCheck = useFaceCountDetector(captureRef, needsFaceCount);
   const faceCount = cameraReady ? faceCountCheck.faceCount : null;
 
-  const faceReference = useFaceReference(courseId, versionId, itemId);
+  // Read once for the session, through the first lesson that needs it: a new
+  // copy for every lesson would restart the match.
+  const referenceItem = useRef<string | undefined>(undefined);
+  if (!needsFaceRecognition) referenceItem.current = undefined;
+  else referenceItem.current ??= lesson?.itemId;
+  const faceReference = useFaceReference(
+    courseId,
+    versionId,
+    referenceItem.current,
+    needsFaceRecognition,
+  );
+  // If it couldn't be read, try again with each lesson.
+  const { isError: referenceFailed, refetch: refetchReference } = faceReference;
+  const openItemId = isOpen ? lesson?.itemId : undefined;
+  useEffect(() => {
+    if (openItemId && referenceFailed) void refetchReference();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per lesson, not on every failure
+  }, [openItemId]);
   const referenceEmbedding = needsFaceRecognition
     ? faceReference.data?.faceEmbedding
     : undefined;
@@ -456,21 +608,18 @@ function useProctoring(
   );
   const recognitionStatus = faceRecognition.status;
 
-  // Record incidents for the course team (with a still photo, as the consent form says).
-  useIncidentReporter(
-    { courseId, versionId, itemId },
-    captureRef,
-    {
-      NO_FACE: needsFaceCount && faceCount === 0,
-      MULTIPLE_FACES: needsFaceCount && faceCount !== null && faceCount > 1,
-      BLUR_DETECTION: needsBlur && isBlurry,
-      VOICE_DETECTION: needsVoice && isSpeaking,
-      FACE_RECOGNITION:
-        needsFaceRecognition && recognitionStatus === 'mismatched',
-    },
-    cameraReady,
-  );
+  // Recorded for the course team (with a still photo, as the consent form says).
+  const incidents = {
+    NO_FACE: needsFaceCount && faceCount === 0,
+    MULTIPLE_FACES: needsFaceCount && faceCount !== null && faceCount > 1,
+    BLUR_DETECTION: needsBlur && isBlurry,
+    VOICE_DETECTION: needsVoice && isSpeaking,
+    FACE_RECOGNITION:
+      needsFaceRecognition && recognitionStatus === 'mismatched',
+  };
   const [retakingReference, setRetakingReference] = useState(false);
+  // Leaving the lesson drops a half-done retake, as the session outlives it.
+  useEffect(() => () => setRetakingReference(false), [openItemId]);
 
   useEffect(() => {
     if (!needsRightClickBlock) return;
@@ -605,7 +754,16 @@ function useProctoring(
             aria-hidden="true"
           />
           <CameraBubble stream={camera.stream} />
-          {(!setupReady || allSet) && !diagnosing && (
+          {isOpen && lesson && (
+            <IncidentReporter
+              key={lesson.itemId}
+              target={{ courseId, versionId, itemId: lesson.itemId }}
+              videoRef={captureRef}
+              active={incidents}
+              enabled={cameraReady}
+            />
+          )}
+          {isOpen && (!setupReady || allSet) && !diagnosing && (
             <ProctoringSetup
               allSet={setupReady && allSet}
               entries={setupEntries}
@@ -617,7 +775,7 @@ function useProctoring(
           <DiagnosticsDialog open={diagnosing} onOpenChange={setDiagnosing} restartChecks={restartChecks} />
         </>
       )}
-      {setupReady && showEnrollment && (
+      {isOpen && setupReady && showEnrollment && (
         <Dialog open>
           <DialogContent
             showCloseButton={false}
@@ -637,7 +795,7 @@ function useProctoring(
           </DialogContent>
         </Dialog>
       )}
-      {setupReady && !showEnrollment && blockNotice && (
+      {isOpen && setupReady && !showEnrollment && blockNotice && (
         <BlockingNotice
           title={blockNotice.title}
           message={blockNotice.message}
