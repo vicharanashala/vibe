@@ -279,6 +279,24 @@ describe('Reset quiz attempts', () => {
       ),
     );
 
+  /** Saves the quiz as the editor does, with these details changed. */
+  async function editQuiz(quizId: string, changes: object = {}) {
+    const quizzes = await db.getCollection<any>('quizzes');
+    const quiz = await quizzes.findOne({_id: new ObjectId(quizId)});
+    await admin(
+      request(app).put(
+        `/courses/${courseId}/versions/${versionId}/items/${quizId}`,
+      ),
+    )
+      .send({
+        name: faker.commerce.productName(),
+        description: 'An edited quiz',
+        type: ItemType.QUIZ,
+        details: {...quiz.details, ...changes},
+      })
+      .expect(ok(200));
+  }
+
   /** Starts attempts until the quiz refuses; returns how many it allowed. */
   async function useAllAttempts(
     token: string,
@@ -319,7 +337,11 @@ describe('Reset quiz attempts', () => {
     await reset('test-token', quiz, studentId).expect(ok(200));
 
     expect(await metricsOf(studentId, quiz)).toEqual([
-      {...before, remainingAttempts: 2},
+      {
+        ...before,
+        remainingAttempts: 2,
+        attemptsBeforeReset: before.attempts.length,
+      },
     ]);
   });
 
@@ -392,5 +414,113 @@ describe('Reset quiz attempts', () => {
 
     await reset(instructor.token, quiz, studentId).expect(ok(200));
     expect(await useAllAttempts(token, quiz)).toBe(1);
+  });
+
+  describe('when the quiz is edited later', () => {
+    it('keeps a reset when the limit stays the same', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 2);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+      await reset('test-token', quiz, studentId).expect(ok(200));
+      const before = await metricsOf(studentId, quiz);
+
+      await editQuiz(quiz);
+
+      expect(await metricsOf(studentId, quiz)).toEqual(before);
+      expect(await useAllAttempts(token, quiz)).toBe(2);
+    });
+
+    it('counts only the attempts since the reset towards a new limit', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 2);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+      await reset('test-token', quiz, studentId).expect(ok(200));
+      await attempt(token, quiz).expect(ok(200));
+
+      await editQuiz(quiz, {maxAttempts: 4});
+
+      expect(await useAllAttempts(token, quiz)).toBe(3);
+    });
+
+    it('counts every attempt towards a new limit without a reset', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 2);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+
+      await editQuiz(quiz, {maxAttempts: 5});
+
+      const [{attempts}] = await metricsOf(studentId, quiz);
+      expect(await useAllAttempts(token, quiz)).toBe(5 - attempts.length);
+    });
+
+    it('leaves none, not fewer, when the new limit is already used up', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 3);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+
+      await editQuiz(quiz, {maxAttempts: 1});
+      expect((await metricsOf(studentId, quiz))[0].remainingAttempts).toBe(0);
+
+      // Putting the limit back gives no extra attempts.
+      await editQuiz(quiz, {maxAttempts: 3});
+      expect(await useAllAttempts(token, quiz)).toBe(0);
+    });
+
+    it('counts each cohort separately', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 3);
+      const {token, studentId} = await enroll();
+      const first = {cohortId: new ObjectId().toString()};
+      const second = {cohortId: new ObjectId().toString()};
+      await useAllAttempts(token, quiz, first);
+      await attempt(token, quiz, second).expect(ok(200));
+
+      await editQuiz(quiz, {maxAttempts: 5});
+
+      const records = await metricsOf(studentId, quiz);
+      expect(records).toHaveLength(2);
+      for (const {attempts, remainingAttempts} of records) {
+        expect(remainingAttempts).toBe(5 - attempts.length);
+      }
+    });
+
+    it('can switch between limited and unlimited', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 1);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+
+      await editQuiz(quiz, {maxAttempts: -1});
+      expect((await metricsOf(studentId, quiz))[0].remainingAttempts).toBe(-1);
+      await attempt(token, quiz).expect(ok(200));
+
+      await editQuiz(quiz, {maxAttempts: 4});
+      const [{attempts}] = await metricsOf(studentId, quiz);
+      expect(await useAllAttempts(token, quiz)).toBe(4 - attempts.length);
+    });
+
+    it('starts from zero after the course progress is reset', async () => {
+      const quiz = await addQuiz();
+      await setLimit(quiz, 2);
+      const {token, studentId} = await enroll();
+      await useAllAttempts(token, quiz);
+      await reset('test-token', quiz, studentId).expect(ok(200));
+      await admin(
+        request(app).patch(
+          `/users/${studentId}/progress/courses/${courseId}/versions/${versionId}/reset`,
+        ),
+      )
+        .send({})
+        .expect(ok(200));
+      expect((await metricsOf(studentId, quiz))[0].attempts).toEqual([]);
+
+      await editQuiz(quiz, {maxAttempts: 3});
+
+      expect((await metricsOf(studentId, quiz))[0].remainingAttempts).toBe(3);
+    });
   });
 });

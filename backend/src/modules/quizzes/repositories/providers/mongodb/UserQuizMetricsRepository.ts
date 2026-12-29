@@ -133,10 +133,50 @@ class UserQuizMetricsRepository {
         userId: {$in: [userId, new ObjectId(userId)]},
         quizId: {$in: [quizId, new ObjectId(quizId)]},
       },
-      {$set: {remainingAttempts}},
+      [
+        {
+          $set: {
+            remainingAttempts,
+            attemptsBeforeReset: {$size: {$ifNull: ['$attempts', []]}},
+          },
+        },
+      ],
       {session},
     );
     return result.matchedCount > 0;
+  }
+
+  /**
+   * Applies a quiz's new attempt limit to every student who has started it:
+   * they get the limit minus the attempts made since their last reset, and
+   * never less than 0. A limit of -1 means unlimited.
+   */
+  async applyAttemptLimit(
+    quizId: string,
+    maxAttempts: number,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    const used = {
+      $subtract: [
+        {$size: {$ifNull: ['$attempts', []]}},
+        {$ifNull: ['$attemptsBeforeReset', 0]},
+      ],
+    };
+    await this.userQuizMetricsCollection.updateMany(
+      {quizId: {$in: [quizId, new ObjectId(quizId)]}},
+      [
+        {
+          $set: {
+            remainingAttempts:
+              maxAttempts === -1
+                ? -1
+                : {$max: [0, {$subtract: [maxAttempts, used]}]},
+          },
+        },
+      ],
+      {session},
+    );
   }
 
   async getByQuizId(

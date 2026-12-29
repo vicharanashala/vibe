@@ -62,7 +62,6 @@ import { USERS_TYPES } from '#root/modules/users/types.js';
 import { ProgressService } from '#root/modules/users/services/ProgressService.js';
 import { QUIZZES_TYPES } from '#root/modules/quizzes/types.js';
 import {
-  AttemptRepository,
   QuizRepository,
   UserQuizMetricsRepository,
 } from '#root/modules/quizzes/repositories/index.js';
@@ -91,8 +90,6 @@ export class ItemService extends BaseService {
     private userQuizMetricsRepository: UserQuizMetricsRepository,
     @inject(QUIZZES_TYPES.QuizRepo)
     private quizRepository: QuizRepository,
-    @inject(QUIZZES_TYPES.AttemptRepo)
-    private attemptRepository: AttemptRepository,
     @inject(QUIZZES_TYPES.FeedbackRepo)
     private feedbackRepo: FeedbackRepository,
     @inject(GLOBAL_TYPES.Database)
@@ -890,18 +887,24 @@ export class ItemService extends BaseService {
         session,
       );
 
-      //  Run metrics update (if QUIZ) and version update in parallel
-      version.updatedAt = new Date();
-
-      const promises: Promise<any>[] = [
-        this.courseRepo.updateVersion(versionId, version),
-      ];
-
+      // Only a new limit changes how many attempts students have left.
       if (body.type === 'QUIZ') {
-        promises.push(this.bulkUpdateEnrolledUserQuizMetrics(itemId, result));
+        const oldLimit = (item as any).details?.maxAttempts;
+        const newLimit = (result as any).details?.maxAttempts;
+        if (typeof newLimit === 'number' && newLimit !== oldLimit) {
+          await this.userQuizMetricsRepository.applyAttemptLimit(
+            itemId,
+            newLimit,
+            session,
+          );
+        }
       }
 
-      const [updatedVersion] = await Promise.all(promises);
+      version.updatedAt = new Date();
+      const updatedVersion = await this.courseRepo.updateVersion(
+        versionId,
+        version,
+      );
 
       if (!updatedVersion) {
         throw new InternalServerError(
@@ -912,88 +915,6 @@ export class ItemService extends BaseService {
       result._id = result._id.toString();
       return result;
     });
-  }
-
-  async bulkUpdateEnrolledUserQuizMetrics(
-    quizId: string,
-    quiz: any,
-  ): Promise<{ updatedCount: number; totalCount: number }> {
-    const BATCH_SIZE = 5000;
-    const bulkOperations: any[] = [];
-    let batchCount = 0;
-    let updatedCount = 0;
-
-    // Step 1: Get all user_quiz_metrics records
-    const metrics = await this.userQuizMetricsRepository.getByQuizId(quizId);
-
-    const totalCount = metrics.length; // total records
-    console.log(
-      `🔹 Found ${totalCount} user_quiz_metrics records for quiz ${quizId}`,
-    );
-    for (const metric of metrics) {
-      try {
-        if (metric.userId && metric.quizId) {
-          // Step 2: Find latest attempt for this (userId, quizId)
-
-          const attemptCount = await this.attemptRepository.countUserAttempts(
-            metric.quizId.toString(),
-            metric.userId.toString(),
-          );
-
-          if (!quiz && !quiz.details && !attemptCount) continue;
-
-          // Step 3: Add to bulk operations
-          bulkOperations.push({
-            updateOne: {
-              filter: { _id: new ObjectId(metric._id) },
-              update: {
-                $set: {
-                  // latestAttemptId: latestAttempt?._id.toString(),
-                  // latestAttemptStatus: 'ATTEMPTED',
-                  remainingAttempts: quiz.details.maxAttempts - attemptCount,
-                },
-              },
-            },
-          });
-
-          // Increment updated count
-          updatedCount++;
-
-          // Step 4: Commit in batches
-          if (bulkOperations.length === BATCH_SIZE) {
-            await this._withTransaction(async session => {
-              await this.userQuizMetricsRepository.executeBulkMetricsReset(
-                bulkOperations,
-                session,
-              );
-              console.log(
-                `✅ Batch ${++batchCount}: Updated ${bulkOperations.length
-                } user_quiz_metrics`,
-              );
-              bulkOperations.length = 0;
-            });
-          }
-        }
-      } catch (err) {
-        console.error(`Failed to update metric ${metric._id}`, err);
-      }
-    }
-
-    // Step 5: Final flush
-    if (bulkOperations.length > 0) {
-      await this._withTransaction(async session => {
-        await this.userQuizMetricsRepository.executeBulkMetricsReset(
-          bulkOperations,
-          session,
-        );
-        console.log(
-          `✅ Final batch: Updated ${bulkOperations.length} user_quiz_metrics`,
-        );
-      });
-    }
-
-    console.log(`🔹 Done! Updated ${updatedCount} / ${totalCount} records`);
-    return { updatedCount, totalCount };
   }
 
   public async deleteItem(itemsGroupId: string, itemId: string) {
