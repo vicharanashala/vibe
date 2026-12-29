@@ -4,6 +4,7 @@ import {
   ISOLAnswer,
   IQuestionAnswerFeedback,
 } from '#quizzes/interfaces/grading.js';
+import {resolveIncorrectExplanation} from '#quizzes/utils/index.js';
 import {ParameterMap} from '../tag-parser/tags/Tag.js';
 
 import {IGrader} from './interfaces/IGrader.js';
@@ -14,14 +15,12 @@ class SOLQuestionGrader implements IGrader {
     answer: ISOLAnswer,
     quiz: QuizItem,
     parameterMap?: ParameterMap,
-    selectedAnswerTexts?: string [],
+    selectedAnswerTexts?: string[],
   ): Promise<any> {
     const correctLotItemId = this.question.correctLotItem._id;
     const isCorrect =
       answer.lotItemId.toString() === correctLotItemId.toString();
-        let answerFeedback = isCorrect
-          ? 'Correct answer!'
-          : 'Incorrect answer.';
+    let answerFeedback = isCorrect ? 'Correct answer!' : 'Incorrect answer.';
 
     if (selectedAnswerTexts?.length) {
       const selectedTextList = selectedAnswerTexts.join(', ');
@@ -34,7 +33,19 @@ class SOLQuestionGrader implements IGrader {
       score: isCorrect ? this.question.points : 0,
       answerFeedback,
     };
-    
+
+    if (!isCorrect) {
+      const selectedIncorrectItem = this.question.incorrectLotItems?.find(
+        item => item._id?.toString() === answer.lotItemId.toString(),
+      );
+      const explanationText = resolveIncorrectExplanation(this.question, [
+        selectedIncorrectItem,
+      ]);
+      if (explanationText) {
+        feedback.explanation_text = explanationText;
+      }
+    }
+
     return feedback;
   }
 }

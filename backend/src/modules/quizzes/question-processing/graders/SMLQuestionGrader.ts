@@ -4,6 +4,7 @@ import {
   ISMLAnswer,
   IQuestionAnswerFeedback,
 } from '#quizzes/interfaces/grading.js';
+import {resolveIncorrectExplanation} from '#quizzes/utils/index.js';
 import {ParameterMap} from '../tag-parser/tags/Tag.js';
 
 import {IGrader} from './interfaces/IGrader.js';
@@ -11,16 +12,40 @@ import {IGrader} from './interfaces/IGrader.js';
 class SMLQuestionGrader implements IGrader {
   constructor(readonly question: SMLQuestion) {}
 
+  private attachIncorrectExplanation(
+    feedback: IQuestionAnswerFeedback,
+    answer: ISMLAnswer,
+  ): IQuestionAnswerFeedback {
+    if (feedback.status !== 'INCORRECT') {
+      return feedback;
+    }
+
+    const selectedIds = new Set(answer.lotItemIds.map(id => id.toString()));
+    const selectedIncorrectItems = (
+      this.question.incorrectLotItems ?? []
+    ).filter(item => item._id && selectedIds.has(item._id.toString()));
+
+    const explanationText = resolveIncorrectExplanation(
+      this.question,
+      selectedIncorrectItems,
+    );
+    if (explanationText) {
+      feedback.explanation_text = explanationText;
+    }
+
+    return feedback;
+  }
+
   async grade(
     answer: ISMLAnswer,
     quiz: QuizItem,
     parameterMap?: ParameterMap,
-    selectedAnswerTexts?: string [],
+    selectedAnswerTexts?: string[],
   ): Promise<IQuestionAnswerFeedback> {
     const correctLotItemIds = this.question.correctLotItems.map(item =>
       item._id.toString(),
     );
-    
+
     // to get detailed feedback text
     const appendSelectedTexts = (feedbackBase: string) => {
       if (selectedAnswerTexts?.length) {
@@ -57,7 +82,7 @@ class SMLQuestionGrader implements IGrader {
         score: score,
         answerFeedback: feedbackText,
       };
-      return feedback;
+      return this.attachIncorrectExplanation(feedback, answer);
     } else {
       // Full grading logic
       const isCorrect =
@@ -75,7 +100,7 @@ class SMLQuestionGrader implements IGrader {
         score: isCorrect ? this.question.points : 0,
         answerFeedback: feedbackText,
       };
-      return feedback;
+      return this.attachIncorrectExplanation(feedback, answer);
     }
   }
 }

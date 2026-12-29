@@ -4,6 +4,7 @@ import {
   IOTLAnswer,
   IQuestionAnswerFeedback,
 } from '#quizzes/interfaces/grading.js';
+import {resolveIncorrectExplanation} from '#quizzes/utils/index.js';
 import {IGrader} from './interfaces/IGrader.js';
 
 class OTLQuestionGrader implements IGrader {
@@ -44,12 +45,24 @@ class OTLQuestionGrader implements IGrader {
       status = 'INCORRECT';
     }
 
-    return {
+    const feedback: IQuestionAnswerFeedback = {
       questionId: this.question._id!,
       status,
       score: status === 'INCORRECT' ? 0 : Math.round(score),
       answerFeedback: this.generateFeedback(correctCount, total, status),
     };
+
+    if (status === 'INCORRECT') {
+      const explanationText = resolveIncorrectExplanation(
+        this.question,
+        this.question.ordering.map(order => order.lotItem),
+      );
+      if (explanationText) {
+        feedback.explanation_text = explanationText;
+      }
+    }
+
+    return feedback;
   }
 
   private generateFeedback(

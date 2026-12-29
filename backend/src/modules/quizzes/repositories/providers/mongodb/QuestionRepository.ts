@@ -61,6 +61,7 @@ class QuestionRepository {
           'incorrectLotItems.explaination': 0,
           'correctLotItems.explaination': 0,
           'ordering.lotItem.explaination': 0,
+          explanation_text: 0,
         },
         session,
       },

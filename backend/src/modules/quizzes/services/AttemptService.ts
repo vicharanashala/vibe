@@ -351,7 +351,11 @@ class AttemptService extends BaseService {
       quiz.details.showCorrectAnswersAfterSubmission ||
       quiz.details.showExplanationAfterSubmission
     ) {
-      result.overallFeedback = grading.overallFeedback;
+      result.overallFeedback = quiz.details.showExplanationAfterSubmission
+        ? grading.overallFeedback
+        : grading.overallFeedback?.map(
+            ({explanation_text: _omitted, ...rest}) => rest,
+          );
     }
 
     return result;

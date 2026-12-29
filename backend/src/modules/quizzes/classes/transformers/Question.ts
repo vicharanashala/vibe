@@ -26,6 +26,7 @@ abstract class BaseQuestion implements IQuestion {
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
   hint?: string;
+  explanation_text?: string;
   timeLimitSeconds: number;
   points?: number;
   priority: Priority;
@@ -44,6 +45,9 @@ abstract class BaseQuestion implements IQuestion {
     this.bloomLevel = question.bloomLevel;
     this.parameters = question.parameters;
     this.hint = question.hint;
+    if (question.explanation_text !== undefined) {
+      this.explanation_text = question.explanation_text;
+    }
     this.timeLimitSeconds = question.timeLimitSeconds;
     this.points = question.points;
     this.priority = question.priority;
