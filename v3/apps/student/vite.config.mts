@@ -1,4 +1,5 @@
 /// <reference types='vitest' />
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import tailwindcss from '@tailwindcss/vite';
@@ -25,12 +26,12 @@ export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': new URL('./src', import.meta.url).pathname,
-      // The package's default "main" is a Node build that needs @tensorflow/tfjs-node
-      // (native bindings, never installed here) — force the browser/ESM build instead.
-      '@vladmandic/face-api': '@vladmandic/face-api/dist/face-api.esm.js',
-      // See src/lib/mediapipe-face-detection-stub.ts for why this is stubbed.
-      '@mediapipe/face_detection': new URL('./src/lib/mediapipe-face-detection-stub.ts', import.meta.url).pathname,
+    '@': fileURLToPath(new URL('./src', import.meta.url)),
+    // The package's default "main" is a Node build that needs @tensorflow/tfjs-node
+    // (native bindings, never installed here) – force the browser/ESM build instead.
+    '@vladmandic/face-api': '@vladmandic/face-api/dist/face-api.esm.js',
+    // See src/lib/mediapipe-face-detection-stub.ts for why this is stubbed.
+    '@mediapipe/face_detection': fileURLToPath(new URL('./src/lib/mediapipe-face-detection-stub.ts', import.meta.url)),
     },
   },
   // Uncomment this if you are using workers.
