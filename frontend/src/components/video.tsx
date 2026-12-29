@@ -689,7 +689,9 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doGesture, playing]);
 
-  // Handle rewind functionality
+  // Handle rewind functionality: keep the learner at the point where the anomaly
+  // interrupted playback instead of sending them back to the clip's start.
+  // `rewindVid` still drives quiz reset and the proctoring alert upstream.
   useEffect(() => {
     if (rewindVid && !rewindProcessedRef.current) {
       const player = playerRef.current;
@@ -697,15 +699,21 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
 
       // Store current playing state before rewind
       wasPlayingBeforeRewind.current = playing;
-      const newTime = startTimeSeconds;
-      if (!player) return;
-      player.seekTo?.(newTime, true);
+      const position = player.getCurrentTime?.() ?? currentTime;
+      const maxAllowed = endTimeSeconds > 0 ? endTimeSeconds : duration > 0 ? duration : Number.POSITIVE_INFINITY;
+      const newTime = Number.isFinite(position)
+        ? Math.min(Math.max(position, startTimeSeconds), Math.max(startTimeSeconds, maxAllowed))
+        : startTimeSeconds;
+      // Only seek when the interrupted position falls outside the allowed clip.
+      if (Math.abs(newTime - position) > 0.25) {
+        player.seekTo?.(newTime, true);
+      }
       rewindProcessedRef.current = true;
     } else if (!rewindVid) {
       // Reset the flag when rewindVid becomes false
       rewindProcessedRef.current = false;
     }
-  }, [rewindVid, currentTime, startTimeSeconds, playing]);
+  }, [rewindVid, currentTime, startTimeSeconds, endTimeSeconds, duration, playing]);
 
   // Handle pause functionality for anomaly detection
   useEffect(() => {
