@@ -1,7 +1,9 @@
 import {
   ISupportQuestion,
   SupportQuestionStatus,
+  SupportQuestionsResponse,
 } from '@/modules/supportChat/types';
+import { isSameAuthenticatedUser } from '@/hooks/useSupportChat';
 
 export interface ChatMessage {
   id: string;
@@ -137,4 +139,78 @@ export function mapHistoryToMessages(questions: ISupportQuestion[]): {
   });
 
   return { messages, ratedQuestionIds };
+}
+
+export function isActiveUserSession(
+  isMounted: boolean,
+  currentEpoch: number,
+  requestEpoch: number,
+  ownerUserId?: string
+): boolean {
+  return (
+    isMounted &&
+    currentEpoch === requestEpoch &&
+    isSameAuthenticatedUser(ownerUserId)
+  );
+}
+
+export interface LoadValidatedHistoryOptions {
+  ownerUserId: string;
+  requestEpoch: number;
+  sessionEpochRef: { current: number };
+  isMountedRef: { current: boolean };
+  isCancelled: () => boolean;
+  getHistory: (
+    limit?: number,
+    expectedUserId?: string
+  ) => Promise<SupportQuestionsResponse>;
+  onSuccess: (mapped: ReturnType<typeof mapHistoryToMessages>) => void;
+  onError: (error: unknown) => void;
+  onFinish: () => void;
+}
+
+/**
+ * Fetches support chat history for a verified user and discards any result if
+ * the session changes, logs out, or unmounts before completion.
+ */
+export async function loadValidatedChatHistory({
+  ownerUserId,
+  requestEpoch,
+  sessionEpochRef,
+  isMountedRef,
+  isCancelled,
+  getHistory,
+  onSuccess,
+  onError,
+  onFinish,
+}: LoadValidatedHistoryOptions): Promise<void> {
+  const isStillActive = () =>
+    !isCancelled() &&
+    isActiveUserSession(
+      isMountedRef.current,
+      sessionEpochRef.current,
+      requestEpoch,
+      ownerUserId
+    );
+
+  if (!isStillActive()) {
+    return;
+  }
+
+  try {
+    const data = await getHistory(50, ownerUserId);
+    if (!isStillActive()) {
+      return;
+    }
+    onSuccess(mapHistoryToMessages(data?.questions ?? []));
+  } catch (error) {
+    if (!isStillActive()) {
+      return;
+    }
+    onError(error);
+  } finally {
+    if (isStillActive()) {
+      onFinish();
+    }
+  }
 }

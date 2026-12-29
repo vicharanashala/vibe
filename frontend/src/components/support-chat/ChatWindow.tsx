@@ -2,9 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Send, ThumbsUp, ThumbsDown, Loader } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import EscalationForm from './EscalationForm';
-import useSupportChat from '@/hooks/useSupportChat';
+import useSupportChat, {
+  getVerifiedUserId,
+  normalizeUserId,
+} from '@/hooks/useSupportChat';
 import { useAuthStore } from '@/store/auth-store';
-import { ChatMessage, mapHistoryToMessages } from './chatHistory';
+import {
+  ChatMessage,
+  isActiveUserSession,
+  loadValidatedChatHistory,
+} from './chatHistory';
 
 interface ChatWindowProps {
   courseId?: string;
@@ -15,29 +22,15 @@ interface ChatWindowProps {
 
 const EMPTY_RATED_IDS = new Set<string>();
 
-function isActiveUserSession(
-  isMounted: boolean,
-  currentEpoch: number,
-  requestEpoch: number,
-  ownerUserId?: string
-): boolean {
-  const { isAuthenticated, user } = useAuthStore.getState();
-  return (
-    isMounted &&
-    currentEpoch === requestEpoch &&
-    isAuthenticated &&
-    (ownerUserId === undefined || user?.uid === ownerUserId)
-  );
-}
-
 export default function ChatWindow({
   courseId,
   courseVersionId,
   cohortId,
   onNewMessage,
 }: ChatWindowProps) {
-  const userId = useAuthStore((state) => state.user?.uid);
+  const userId = useAuthStore((state) => normalizeUserId(state.user?.uid));
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasValidUser = Boolean(isAuthenticated && userId);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -52,13 +45,15 @@ export default function ChatWindow({
   const { sendMessage, getHistory, rateResolution } = useSupportChat();
 
   const userSwitched = prevUserIdRef.current !== userId;
-  const visibleMessages = isAuthenticated && !userSwitched ? messages : [];
-  const visibleRatedQuestionIds =
-    isAuthenticated && !userSwitched ? ratedQuestionIds : EMPTY_RATED_IDS;
-  const visibleInput = isAuthenticated && !userSwitched ? input : '';
-  const visibleLoading = isAuthenticated && !userSwitched && loading;
+  const isSessionVisible = hasValidUser && !userSwitched;
+  const visibleMessages = isSessionVisible ? messages : [];
+  const visibleRatedQuestionIds = isSessionVisible
+    ? ratedQuestionIds
+    : EMPTY_RATED_IDS;
+  const visibleInput = isSessionVisible ? input : '';
+  const visibleLoading = isSessionVisible && loading;
   const visibleHistoryLoading =
-    isAuthenticated && (historyLoading || userSwitched);
+    hasValidUser && (historyLoading || userSwitched);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -80,7 +75,7 @@ export default function ChatWindow({
       // Ignore storage errors
     }
 
-    if (!isAuthenticated || prevUserIdRef.current !== userId) {
+    if (!hasValidUser || prevUserIdRef.current !== userId) {
       sessionEpochRef.current += 1;
       setMessages([]);
       setRatedQuestionIds(new Set());
@@ -89,86 +84,58 @@ export default function ChatWindow({
     }
     prevUserIdRef.current = userId;
 
-    if (!isAuthenticated) {
+    const ownerUserId = getVerifiedUserId();
+    if (!hasValidUser || !ownerUserId || ownerUserId !== userId) {
       setHistoryLoading(false);
       return;
     }
 
     let cancelled = false;
     const requestEpoch = sessionEpochRef.current;
-    const ownerUserId = useAuthStore.getState().user?.uid;
     setHistoryLoading(true);
 
-    const loadHistory = async () => {
-      try {
-        const data = await getHistory(50, ownerUserId);
-        if (
-          cancelled ||
-          !isActiveUserSession(
-            isMountedRef.current,
-            sessionEpochRef.current,
-            requestEpoch,
-            ownerUserId
-          )
-        ) {
-          return;
-        }
-        const mapped = mapHistoryToMessages(data?.questions ?? []);
+    loadValidatedChatHistory({
+      ownerUserId,
+      requestEpoch,
+      sessionEpochRef,
+      isMountedRef,
+      isCancelled: () => cancelled,
+      getHistory,
+      onSuccess: (mapped) => {
         setMessages(mapped.messages);
         setRatedQuestionIds(mapped.ratedQuestionIds);
-      } catch (error) {
-        if (
-          cancelled ||
-          !isActiveUserSession(
-            isMountedRef.current,
-            sessionEpochRef.current,
-            requestEpoch,
-            ownerUserId
-          )
-        ) {
-          return;
-        }
+      },
+      onError: (error) => {
         console.error('Failed to load chat history:', error);
         setMessages([]);
-      } finally {
-        if (
-          !cancelled &&
-          isActiveUserSession(
-            isMountedRef.current,
-            sessionEpochRef.current,
-            requestEpoch,
-            ownerUserId
-          )
-        ) {
-          setHistoryLoading(false);
-        }
-      }
-    };
+      },
+      onFinish: () => {
+        setHistoryLoading(false);
+      },
+    });
 
-    loadHistory();
     return () => {
       cancelled = true;
       sessionEpochRef.current += 1;
     };
-  }, [getHistory, userId, isAuthenticated]);
+  }, [getHistory, userId, hasValidUser]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const liveAuth = useAuthStore.getState();
+    const ownerUserId = getVerifiedUserId();
     const questionText = visibleInput.trim();
     if (
       !questionText ||
       visibleLoading ||
       visibleHistoryLoading ||
-      !liveAuth.isAuthenticated ||
-      (userId !== undefined && liveAuth.user?.uid !== userId)
+      !ownerUserId ||
+      ownerUserId !== userId
     ) {
       return;
     }
 
     const requestEpoch = sessionEpochRef.current;
-    const ownerUserId = liveAuth.user?.uid;
     const userMessage: ChatMessage = {
       id: `msg-${Date.now()}`,
       type: 'user',
@@ -254,18 +221,17 @@ export default function ChatWindow({
     questionId: string | undefined,
     rating: 'helpful' | 'not_helpful'
   ) => {
-    const liveAuth = useAuthStore.getState();
+    const ownerUserId = getVerifiedUserId();
     if (
       !questionId ||
       visibleRatedQuestionIds.has(questionId) ||
-      !liveAuth.isAuthenticated ||
-      (userId !== undefined && liveAuth.user?.uid !== userId)
+      !ownerUserId ||
+      ownerUserId !== userId
     ) {
       return;
     }
 
     const requestEpoch = sessionEpochRef.current;
-    const ownerUserId = liveAuth.user?.uid;
 
     try {
       await rateResolution(questionId, rating, ownerUserId);
@@ -387,13 +353,16 @@ export default function ChatWindow({
             value={visibleInput}
             onChange={(e) => setInput(e.target.value)}
             placeholder='Type your question...'
-            disabled={visibleLoading || visibleHistoryLoading}
+            disabled={visibleLoading || visibleHistoryLoading || !isSessionVisible}
             className='flex-1 px-3 py-2 border border-input rounded text-sm text-foreground bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-muted disabled:text-muted-foreground'
           />
           <button
             type='submit'
             disabled={
-              visibleLoading || visibleHistoryLoading || !visibleInput.trim()
+              visibleLoading ||
+              visibleHistoryLoading ||
+              !isSessionVisible ||
+              !visibleInput.trim()
             }
             className='px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
           >

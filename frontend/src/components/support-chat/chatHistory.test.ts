@@ -30,12 +30,17 @@ const memoryStorage = vi.hoisted(() => {
 });
 
 import { useAuthStore } from '@/store/auth-store';
-import useSupportChat from '@/hooks/useSupportChat';
+import useSupportChat, {
+  getVerifiedUserId,
+  isSameAuthenticatedUser,
+} from '@/hooks/useSupportChat';
 import ChatWidget from './ChatWidget';
 import ChatWindow from './ChatWindow';
 import {
   ESCALATED_FALLBACK_TEXT,
   PENDING_RESPONSE_TEXT,
+  isActiveUserSession,
+  loadValidatedChatHistory,
   mapHistoryToMessages,
 } from './chatHistory';
 
@@ -212,7 +217,7 @@ describe('support chat isolation and cache cleanup', () => {
     );
   });
 
-  it('keeps same-user token refresh valid while blocking stale cross-user or logged-out dispatches', async () => {
+  it('keeps same-user token refresh valid while failing closed on missing, empty, logged-out, or mismatched UID', async () => {
     let api!: ReturnType<typeof useSupportChat>;
     function Harness() {
       api = useSupportChat();
@@ -232,9 +237,9 @@ describe('support chat isolation and cache cleanup', () => {
     }));
     vi.stubGlobal('fetch', fetchSpy);
 
+    // Valid user with matching expectedUserId and same-user token refresh
     useAuthStore.getState().setUser(makeUser('student-a'));
     useAuthStore.getState().setToken('token-a-1');
-    // Same-user refresh retains uid and sends updated token
     useAuthStore.getState().setToken('token-a-2');
 
     await api.getHistory(50, 'student-a');
@@ -242,13 +247,18 @@ describe('support chat isolation and cache cleanup', () => {
       expect.stringContaining('/support/chat/history?limit=50'),
       { headers: { Authorization: 'Bearer token-a-2' } }
     );
+    await api.getHistory(50);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
 
-    // Account switch before request dispatch must reject and never call fetch
+    // Mismatched expectedUserId rejects before fetch
     fetchSpy.mockClear();
     useAuthStore.getState().setUser(makeUser('student-b'));
     useAuthStore.getState().setToken('token-b');
 
     await expect(api.getHistory(50, 'student-a')).rejects.toThrow(
+      'Authenticated user mismatch'
+    );
+    await expect(api.getQuestion('q-a', 'student-a')).rejects.toThrow(
       'Authenticated user mismatch'
     );
     await expect(
@@ -266,14 +276,255 @@ describe('support chat isolation and cache cleanup', () => {
     ).rejects.toThrow('Authenticated user mismatch');
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Logged-out user sends no Authorization header
+    // Logged-out user rejects whether expectedUserId is supplied or omitted
     useAuthStore.getState().clearUser();
-    await api.getHistory(50);
+    await expect(api.getHistory(50, 'student-a')).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(api.getHistory(50)).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(
+      api.sendMessage('hi', undefined, undefined, undefined, 'student-a')
+    ).rejects.toThrow('Authenticated user identity is missing');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Authenticated flag/token without user object must reject
+    useAuthStore.getState().setToken('orphan-token');
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(getVerifiedUserId()).toBeNull();
+    expect(isActiveUserSession(true, 0, 0, undefined)).toBe(false);
+    expect(renderToStaticMarkup(React.createElement(ChatWidget))).not.toContain(
+      'Support Assistant'
+    );
+    expect(renderToStaticMarkup(React.createElement(ChatWindow))).toContain(
+      'disabled=""'
+    );
+    await expect(api.getHistory(50)).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(api.getHistory(50, 'student-a')).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Empty / whitespace UID must reject across guards and operations
+    useAuthStore.getState().setUser({ ...makeUser(''), uid: '' });
+    expect(getVerifiedUserId()).toBeNull();
+    expect(isSameAuthenticatedUser('')).toBe(false);
+    expect(renderToStaticMarkup(React.createElement(ChatWidget))).not.toContain(
+      'Support Assistant'
+    );
+    await expect(api.getHistory(50)).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(api.getHistory(50, '')).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(api.rateResolution('q-1', 'helpful')).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    await expect(
+      api.submitEscalation('q-1', {
+        category: FAQCategory.TECHNICAL,
+        details: 'Over ten characters',
+      })
+    ).rejects.toThrow('Authenticated user identity is missing');
+
+    useAuthStore.getState().setUser({ ...makeUser('   '), uid: '   ' });
+    expect(getVerifiedUserId()).toBeNull();
+    await expect(api.sendMessage('hi')).rejects.toThrow(
+      'Authenticated user identity is missing'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Missing, empty, or whitespace tokens with valid user must reject before fetch
+    fetchSpy.mockClear();
+    useAuthStore.getState().setUser(makeUser('student-a'));
+    memoryStorage.removeItem('firebase-auth-token');
+    useAuthStore.setState({ token: null, isAuthenticated: true });
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+
+    await expect(api.getHistory(50, 'student-a')).rejects.toThrow(
+      'Authentication token is missing'
+    );
+    await expect(
+      api.sendMessage('hi', undefined, undefined, undefined, 'student-a')
+    ).rejects.toThrow('Authentication token is missing');
+    await expect(api.getQuestion('q-a', 'student-a')).rejects.toThrow(
+      'Authentication token is missing'
+    );
+    await expect(
+      api.submitEscalation(
+        'q-a',
+        { category: FAQCategory.TECHNICAL, details: 'Over ten characters' },
+        'student-a'
+      )
+    ).rejects.toThrow('Authentication token is missing');
+    await expect(
+      api.rateResolution('q-a', 'helpful', 'student-a')
+    ).rejects.toThrow('Authentication token is missing');
+
+    useAuthStore.setState({ token: '', isAuthenticated: true });
+    memoryStorage.setItem('firebase-auth-token', '   ');
+    await expect(api.getHistory(50, 'student-a')).rejects.toThrow(
+      'Authentication token is missing'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Empty store token falls back cleanly when localStorage has a valid token
+    memoryStorage.setItem('firebase-auth-token', 'fallback-token-a');
+    await api.getHistory(50, 'student-a');
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining('/support/chat/history?limit=50'),
-      { headers: {} }
+      { headers: { Authorization: 'Bearer fallback-token-a' } }
     );
 
     vi.unstubAllGlobals();
+  });
+
+  it('drops pending history responses on logout or account switch so old messages never appear', async () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    // Scenario 1: Logout while history request is pending
+    useAuthStore.getState().setUser(makeUser('student-a'));
+    useAuthStore.getState().setToken('token-a');
+
+    const logoutPending = deferred<{
+      total: number;
+      questions: ISupportQuestion[];
+    }>();
+    const epochRef = { current: 1 };
+    const mountedRef = { current: true };
+    const appliedA = vi.fn();
+    const errorA = vi.fn();
+    const finishedA = vi.fn();
+
+    const loadAOnLogout = loadValidatedChatHistory({
+      ownerUserId: 'student-a',
+      requestEpoch: 1,
+      sessionEpochRef: epochRef,
+      isMountedRef: mountedRef,
+      isCancelled: () => false,
+      getHistory: vi.fn(() => logoutPending.promise),
+      onSuccess: appliedA,
+      onError: errorA,
+      onFinish: finishedA,
+    });
+
+    useAuthStore.getState().clearUser();
+    logoutPending.resolve({
+      total: 1,
+      questions: [
+        makeQuestion({
+          _id: 'q-a-secret',
+          userId: 'student-a',
+          question: 'Student A secret question',
+          matchedFaqId: 'faq-a',
+          faqAnswer: 'Student A secret answer',
+          status: SupportQuestionStatus.ANSWERED,
+        }),
+      ],
+    });
+    await loadAOnLogout;
+
+    expect(appliedA).not.toHaveBeenCalled();
+    expect(errorA).not.toHaveBeenCalled();
+    expect(finishedA).not.toHaveBeenCalled();
+
+    // Scenario 2: Account switch while old user's history request is pending
+    // (tested even before React's effect epoch increments, then resolved after B loads)
+    useAuthStore.getState().setUser(makeUser('student-a'));
+    useAuthStore.getState().setToken('token-a');
+
+    const switchPendingA = deferred<{
+      total: number;
+      questions: ISupportQuestion[];
+    }>();
+    const switchEpochRef = { current: 2 };
+    let messagesInNewChat: string[] = [];
+    const appliedSwitchA = vi.fn((mapped) => {
+      messagesInNewChat = mapped.messages.map((m: { text: string }) => m.text);
+    });
+    const errorSwitchA = vi.fn();
+    const finishedSwitchA = vi.fn();
+
+    const loadAOnSwitch = loadValidatedChatHistory({
+      ownerUserId: 'student-a',
+      requestEpoch: 2,
+      sessionEpochRef: switchEpochRef,
+      isMountedRef: mountedRef,
+      isCancelled: () => false,
+      getHistory: vi.fn(() => switchPendingA.promise),
+      onSuccess: appliedSwitchA,
+      onError: errorSwitchA,
+      onFinish: finishedSwitchA,
+    });
+
+    // Store switches to Student B synchronously while A is still pending
+    useAuthStore.getState().setUser(makeUser('student-b'));
+    useAuthStore.getState().setToken('token-b');
+
+    // Also verify Student B loads B's own chat and A's late response cannot overwrite it
+    switchEpochRef.current = 3;
+    await loadValidatedChatHistory({
+      ownerUserId: 'student-b',
+      requestEpoch: 3,
+      sessionEpochRef: switchEpochRef,
+      isMountedRef: mountedRef,
+      isCancelled: () => false,
+      getHistory: vi.fn(async () => ({
+        total: 1,
+        questions: [
+          makeQuestion({
+            _id: 'q-b',
+            userId: 'student-b',
+            question: 'Student B question',
+            matchedFaqId: 'faq-b',
+            faqAnswer: 'Student B answer',
+            status: SupportQuestionStatus.ANSWERED,
+          }),
+        ],
+      })),
+      onSuccess: (mapped) => {
+        messagesInNewChat = mapped.messages.map((m) => m.text);
+      },
+      onError: vi.fn(),
+      onFinish: vi.fn(),
+    });
+
+    // Student A's stale request resolves afterwards
+    switchPendingA.resolve({
+      total: 1,
+      questions: [
+        makeQuestion({
+          _id: 'q-a-stale',
+          userId: 'student-a',
+          question: 'Student A stale question',
+          matchedFaqId: 'faq-a',
+          faqAnswer: 'Student A stale answer',
+          status: SupportQuestionStatus.ANSWERED,
+        }),
+      ],
+    });
+    await loadAOnSwitch;
+
+    expect(appliedSwitchA).not.toHaveBeenCalled();
+    expect(errorSwitchA).not.toHaveBeenCalled();
+    expect(finishedSwitchA).not.toHaveBeenCalled();
+    expect(messagesInNewChat).toEqual([
+      'Student B question',
+      'Student B answer',
+    ]);
+    expect(messagesInNewChat).not.toContain('Student A stale question');
+    expect(messagesInNewChat).not.toContain('Student A stale answer');
   });
 });

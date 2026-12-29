@@ -10,16 +10,50 @@ import { useAuthStore } from '@/store/auth-store';
 // which is why paths below start at the resource, not at /api.
 const API_BASE = import.meta.env.VITE_BASE_URL ?? '';
 
-const authHeaders = (expectedUserId?: string): Record<string, string> => {
-  const { isAuthenticated, user, token } = useAuthStore.getState();
+const nonEmptyString = (value?: string | null): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  return value.trim().length > 0 ? value : undefined;
+};
+
+export const normalizeUserId = (uid?: string | null): string | undefined =>
+  nonEmptyString(uid);
+
+export const getVerifiedUserId = (): string | null => {
+  const { isAuthenticated, user } = useAuthStore.getState();
   if (!isAuthenticated) {
-    return {};
+    return null;
   }
-  if (expectedUserId !== undefined && user?.uid !== expectedUserId) {
-    throw new Error('Authenticated user mismatch');
+  return normalizeUserId(user?.uid) ?? null;
+};
+
+export const isSameAuthenticatedUser = (expectedUserId?: string): boolean => {
+  const currentUserId = getVerifiedUserId();
+  const validExpected = normalizeUserId(expectedUserId);
+  return (
+    currentUserId !== null &&
+    validExpected !== undefined &&
+    currentUserId === validExpected
+  );
+};
+
+const authHeaders = (expectedUserId?: string): Record<string, string> => {
+  const currentUserId = getVerifiedUserId();
+  if (!currentUserId) {
+    throw new Error('Authenticated user identity is missing');
   }
-  const activeToken = token ?? localStorage.getItem('firebase-auth-token');
-  return activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
+  if (expectedUserId !== undefined) {
+    const validExpected = normalizeUserId(expectedUserId);
+    if (!validExpected || validExpected !== currentUserId) {
+      throw new Error('Authenticated user mismatch');
+    }
+  }
+  const activeToken =
+    nonEmptyString(useAuthStore.getState().token) ??
+    nonEmptyString(localStorage.getItem('firebase-auth-token'));
+  if (!activeToken) {
+    throw new Error('Authentication token is missing');
+  }
+  return { Authorization: `Bearer ${activeToken}` };
 };
 
 export default function useSupportChat() {
@@ -85,9 +119,9 @@ export default function useSupportChat() {
   );
 
   const getQuestion = useCallback(
-    async (questionId: string) => {
+    async (questionId: string, expectedUserId?: string) => {
       const response = await fetch(`${API_BASE}/support/chat/${questionId}`, {
-        headers: authHeaders(),
+        headers: authHeaders(expectedUserId),
       });
 
       if (!response.ok) {

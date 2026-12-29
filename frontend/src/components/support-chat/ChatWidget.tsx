@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import ChatWindow from './ChatWindow';
+import { normalizeUserId } from '@/hooks/useSupportChat';
 import { useAuthStore } from '@/store/auth-store';
 
 interface ChatWidgetProps {
@@ -17,18 +18,19 @@ export default function ChatWidget({
   const [isOpen, setIsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
-  const userId = useAuthStore((state) => state.user?.uid);
+  const userId = useAuthStore((state) => normalizeUserId(state.user?.uid));
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasValidSession = Boolean(isAuthenticated && userId);
   const prevUserIdRef = useRef<string | undefined>(userId);
 
   useEffect(() => {
     const userChanged = prevUserIdRef.current !== userId;
-    if (!isAuthenticated || userChanged) {
+    if (!hasValidSession || userChanged) {
       setIsOpen(false);
       setUnreadCount(0);
     }
     prevUserIdRef.current = userId;
-  }, [userId, isAuthenticated]);
+  }, [userId, hasValidSession]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -54,10 +56,10 @@ export default function ChatWidget({
       ref={containerRef}
       className='fixed bottom-4 right-4 z-50 flex flex-col items-end gap-3'
     >
-      {isOpen && isAuthenticated && (
+      {isOpen && hasValidSession && userId && (
         <div className='w-96 h-96 bg-background text-foreground rounded-lg shadow-2xl flex flex-col border border-border'>
           <ChatWindow
-            key={userId ?? 'anonymous'}
+            key={userId}
             courseId={courseId}
             courseVersionId={courseVersionId}
             cohortId={cohortId}

@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader, Send } from 'lucide-react';
-import useSupportChat from '@/hooks/useSupportChat';
+import useSupportChat, {
+  getVerifiedUserId,
+  isSameAuthenticatedUser,
+  normalizeUserId,
+} from '@/hooks/useSupportChat';
 import { useAuthStore } from '@/store/auth-store';
 import { FAQCategory } from '@/modules/supportChat/types';
 
@@ -40,33 +44,24 @@ export default function EscalationForm({
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(initialSubmitted);
   const [error, setError] = useState<string | null>(null);
-  const userId = useAuthStore((state) => state.user?.uid);
+  const userId = useAuthStore((state) => normalizeUserId(state.user?.uid));
 
   const { submitEscalation } = useSupportChat();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const liveAuth = useAuthStore.getState();
-    const ownerUserId = liveAuth.user?.uid;
+    const ownerUserId = getVerifiedUserId();
     if (
       details.trim().length < MIN_DETAIL_LENGTH ||
       submitting ||
-      !liveAuth.isAuthenticated ||
-      (userId !== undefined && ownerUserId !== userId)
+      !ownerUserId ||
+      ownerUserId !== userId
     ) {
       return;
     }
 
     setSubmitting(true);
     setError(null);
-
-    const isStillSameUser = () => {
-      const currentAuth = useAuthStore.getState();
-      return (
-        currentAuth.isAuthenticated &&
-        (ownerUserId === undefined || currentAuth.user?.uid === ownerUserId)
-      );
-    };
 
     try {
       await submitEscalation(
@@ -78,15 +73,17 @@ export default function EscalationForm({
         },
         ownerUserId
       );
-      if (!isStillSameUser()) return;
+      if (!isSameAuthenticatedUser(ownerUserId)) return;
       setSubmitted(true);
       onSubmitted?.();
     } catch (submitError) {
-      if (!isStillSameUser()) return;
+      if (!isSameAuthenticatedUser(ownerUserId)) return;
       console.error('Failed to submit issue report:', submitError);
       setError("That didn't go through. Please try again.");
     } finally {
-      setSubmitting(false);
+      if (isSameAuthenticatedUser(ownerUserId)) {
+        setSubmitting(false);
+      }
     }
   };
 
