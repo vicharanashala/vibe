@@ -36,6 +36,43 @@ export const isSameAuthenticatedUser = (expectedUserId?: string): boolean => {
   );
 };
 
+const decodeJwtPayload = (token: string): Record<string, unknown> | null => {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1] || typeof atob !== 'function') {
+    return null;
+  }
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(
+      base64.length + ((4 - (base64.length % 4)) % 4),
+      '='
+    );
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const getVerifiedJwtUid = (token: string): string | null => {
+  const payload = decodeJwtPayload(token);
+  if (!payload) return null;
+  const userIdClaim = nonEmptyString(
+    typeof payload.user_id === 'string' ? payload.user_id : undefined
+  );
+  const subClaim = nonEmptyString(
+    typeof payload.sub === 'string' ? payload.sub : undefined
+  );
+  if (userIdClaim && subClaim && userIdClaim !== subClaim) {
+    return null;
+  }
+  return userIdClaim ?? subClaim ?? null;
+};
+
 const authHeaders = (expectedUserId?: string): Record<string, string> => {
   const currentUserId = getVerifiedUserId();
   if (!currentUserId) {
@@ -47,11 +84,20 @@ const authHeaders = (expectedUserId?: string): Record<string, string> => {
       throw new Error('Authenticated user mismatch');
     }
   }
-  const activeToken =
-    nonEmptyString(useAuthStore.getState().token) ??
-    nonEmptyString(localStorage.getItem('firebase-auth-token'));
+  const storeToken = nonEmptyString(useAuthStore.getState().token);
+  const storageToken = nonEmptyString(
+    localStorage.getItem('firebase-auth-token')
+  );
+  const activeToken = storeToken ?? storageToken;
   if (!activeToken) {
     throw new Error('Authentication token is missing');
+  }
+  const isJwt = activeToken.split('.').length === 3;
+  if (isJwt || !storeToken) {
+    const tokenUid = getVerifiedJwtUid(activeToken);
+    if (!tokenUid || tokenUid !== currentUserId) {
+      throw new Error('Authentication token does not match authenticated user');
+    }
   }
   return { Authorization: `Bearer ${activeToken}` };
 };

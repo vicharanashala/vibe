@@ -64,6 +64,12 @@ const makeUser = (uid: string): User => ({
   role: 'student',
 });
 
+const makeJwtToken = (payload: Record<string, unknown>): string => {
+  const encode = (value: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode(payload)}.sig`;
+};
+
 describe('mapHistoryToMessages', () => {
   it('orders newest-first history chronologically and restores FAQ answers & ratings', () => {
     const { messages, ratedQuestionIds } = mapHistoryToMessages([
@@ -372,12 +378,54 @@ describe('support chat isolation and cache cleanup', () => {
     );
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Empty store token falls back cleanly when localStorage has a valid token
-    memoryStorage.setItem('firebase-auth-token', 'fallback-token-a');
+    // Empty store token falls back cleanly only when localStorage JWT belongs to current user
+    const fallbackJwtA = makeJwtToken({ user_id: 'student-a', sub: 'student-a' });
+    memoryStorage.setItem('firebase-auth-token', fallbackJwtA);
     await api.getHistory(50, 'student-a');
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining('/support/chat/history?limit=50'),
-      { headers: { Authorization: 'Bearer fallback-token-a' } }
+      { headers: { Authorization: `Bearer ${fallbackJwtA}` } }
+    );
+
+    // Reject stale Student A localStorage token (or opaque fallback) when Student B is logged in
+    fetchSpy.mockClear();
+    useAuthStore.getState().setUser(makeUser('student-b'));
+    useAuthStore.setState({ token: null, isAuthenticated: true });
+    memoryStorage.setItem('firebase-auth-token', fallbackJwtA);
+    await expect(api.getHistory(50, 'student-b')).rejects.toThrow(
+      'Authentication token does not match authenticated user'
+    );
+    useAuthStore.setState({ token: '', isAuthenticated: true });
+    await expect(api.getHistory(50, 'student-b')).rejects.toThrow(
+      'Authentication token does not match authenticated user'
+    );
+    memoryStorage.setItem('firebase-auth-token', 'opaque-unverified-token');
+    await expect(api.getHistory(50, 'student-b')).rejects.toThrow(
+      'Authentication token does not match authenticated user'
+    );
+
+    // Reject mismatched JWT held directly in store token or conflicting claims
+    useAuthStore.getState().setToken(fallbackJwtA);
+    await expect(
+      api.sendMessage('hi', undefined, undefined, undefined, 'student-b')
+    ).rejects.toThrow('Authentication token does not match authenticated user');
+    const conflictingJwt = makeJwtToken({
+      user_id: 'student-a',
+      sub: 'student-b',
+    });
+    useAuthStore.getState().setToken(conflictingJwt);
+    await expect(api.getHistory(50, 'student-b')).rejects.toThrow(
+      'Authentication token does not match authenticated user'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Valid matching JWT for Student B succeeds
+    const validJwtB = makeJwtToken({ user_id: 'student-b', sub: 'student-b' });
+    useAuthStore.getState().setToken(validJwtB);
+    await api.getHistory(50, 'student-b');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/support/chat/history?limit=50'),
+      { headers: { Authorization: `Bearer ${validJwtB}` } }
     );
 
     vi.unstubAllGlobals();
