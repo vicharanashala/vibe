@@ -2,15 +2,24 @@ import { useCallback } from 'react';
 import {
   ChatMessageResponse,
   EscalateQuestionRequest,
+  SupportQuestionsResponse,
 } from '@/modules/supportChat/types';
+import { useAuthStore } from '@/store/auth-store';
 
 // VITE_BASE_URL already ends in the API prefix (e.g. http://localhost:4001/api),
 // which is why paths below start at the resource, not at /api.
 const API_BASE = import.meta.env.VITE_BASE_URL ?? '';
 
-const authHeaders = (): Record<string, string> => {
-  const token = localStorage.getItem('firebase-auth-token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+const authHeaders = (expectedUserId?: string): Record<string, string> => {
+  const { isAuthenticated, user, token } = useAuthStore.getState();
+  if (!isAuthenticated) {
+    return {};
+  }
+  if (expectedUserId !== undefined && user?.uid !== expectedUserId) {
+    throw new Error('Authenticated user mismatch');
+  }
+  const activeToken = token ?? localStorage.getItem('firebase-auth-token');
+  return activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
 };
 
 export default function useSupportChat() {
@@ -19,8 +28,10 @@ export default function useSupportChat() {
       question: string,
       courseId?: string,
       courseVersionId?: string,
-      cohortId?: string
+      cohortId?: string,
+      expectedUserId?: string
     ): Promise<ChatMessageResponse> => {
+      const headers = authHeaders(expectedUserId);
       const queryParams = new URLSearchParams();
       if (courseId) queryParams.append('courseId', courseId);
       if (courseVersionId) queryParams.append('courseVersionId', courseVersionId);
@@ -32,7 +43,7 @@ export default function useSupportChat() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...authHeaders(),
+            ...headers,
           },
           body: JSON.stringify({
             question,
@@ -53,11 +64,14 @@ export default function useSupportChat() {
   );
 
   const getHistory = useCallback(
-    async (limit: number = 50) => {
+    async (
+      limit: number = 50,
+      expectedUserId?: string
+    ): Promise<SupportQuestionsResponse> => {
       const response = await fetch(
         `${API_BASE}/support/chat/history?limit=${limit}`,
         {
-          headers: authHeaders(),
+          headers: authHeaders(expectedUserId),
         }
       );
 
@@ -91,14 +105,18 @@ export default function useSupportChat() {
    * second ticket.
    */
   const submitEscalation = useCallback(
-    async (questionId: string, request: EscalateQuestionRequest) => {
+    async (
+      questionId: string,
+      request: EscalateQuestionRequest,
+      expectedUserId?: string
+    ) => {
       const response = await fetch(
         `${API_BASE}/support/chat/${questionId}/escalate`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...authHeaders(),
+            ...authHeaders(expectedUserId),
           },
           body: JSON.stringify(request),
         }
@@ -114,14 +132,18 @@ export default function useSupportChat() {
   );
 
   const rateResolution = useCallback(
-    async (questionId: string, rating: 'helpful' | 'not_helpful') => {
+    async (
+      questionId: string,
+      rating: 'helpful' | 'not_helpful',
+      expectedUserId?: string
+    ) => {
       const response = await fetch(
         `${API_BASE}/support/chat/${questionId}/rate`,
         {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            ...authHeaders(),
+            ...authHeaders(expectedUserId),
           },
           body: JSON.stringify({ rating }),
         }

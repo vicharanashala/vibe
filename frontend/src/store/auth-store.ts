@@ -24,6 +24,7 @@ export const useAuthStore = create<AuthStore>()(
         localStorage.removeItem('user-email');
         localStorage.removeItem('user-firstName');
         localStorage.removeItem('user-lastName');
+        localStorage.removeItem('support_chat_history');
         set({ user: null, token: null, isAuthenticated: false });
       },
       hasRole: (role) => {

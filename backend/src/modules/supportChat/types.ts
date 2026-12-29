@@ -81,6 +81,8 @@ export interface ISupportQuestion {
   status: SupportQuestionStatus;
   matchedFaqId?: ObjectId;
   confidenceScore?: number;
+  faqAnswer?: string;
+  faqSource?: string;
   adminResponse?: {
     respondedBy: ObjectId;
     response: string;

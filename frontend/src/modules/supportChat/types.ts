@@ -73,6 +73,8 @@ export interface ISupportQuestion {
   status: SupportQuestionStatus;
   matchedFaqId?: string;
   confidenceScore?: number;
+  faqAnswer?: string;
+  faqSource?: string;
   adminResponse?: {
     respondedBy: string;
     response: string;

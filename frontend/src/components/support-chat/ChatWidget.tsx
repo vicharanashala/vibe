@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import ChatWindow from './ChatWindow';
+import { useAuthStore } from '@/store/auth-store';
 
 interface ChatWidgetProps {
   courseId?: string;
@@ -16,6 +17,18 @@ export default function ChatWidget({
   const [isOpen, setIsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const userId = useAuthStore((state) => state.user?.uid);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const prevUserIdRef = useRef<string | undefined>(userId);
+
+  useEffect(() => {
+    const userChanged = prevUserIdRef.current !== userId;
+    if (!isAuthenticated || userChanged) {
+      setIsOpen(false);
+      setUnreadCount(0);
+    }
+    prevUserIdRef.current = userId;
+  }, [userId, isAuthenticated]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -41,9 +54,10 @@ export default function ChatWidget({
       ref={containerRef}
       className='fixed bottom-4 right-4 z-50 flex flex-col items-end gap-3'
     >
-      {isOpen && (
-        <div className='w-96 h-96 bg-white rounded-lg shadow-2xl flex flex-col border border-gray-200'>
+      {isOpen && isAuthenticated && (
+        <div className='w-96 h-96 bg-background text-foreground rounded-lg shadow-2xl flex flex-col border border-border'>
           <ChatWindow
+            key={userId ?? 'anonymous'}
             courseId={courseId}
             courseVersionId={courseVersionId}
             cohortId={cohortId}

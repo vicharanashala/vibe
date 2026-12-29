@@ -3,6 +3,8 @@ import { Send, ThumbsUp, ThumbsDown, Loader } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import EscalationForm from './EscalationForm';
 import useSupportChat from '@/hooks/useSupportChat';
+import { useAuthStore } from '@/store/auth-store';
+import { ChatMessage, mapHistoryToMessages } from './chatHistory';
 
 interface ChatWindowProps {
   courseId?: string;
@@ -11,18 +13,21 @@ interface ChatWindowProps {
   onNewMessage?: () => void;
 }
 
-interface Message {
-  id: string;
-  type: 'user' | 'bot';
-  text: string;
-  timestamp: Date;
-  faqId?: string;
-  isFromFAQ?: boolean;
-  confidence?: number;
-  isEscalated?: boolean;
-  source?: string;
-  canRate?: boolean;
-  questionId?: string;
+const EMPTY_RATED_IDS = new Set<string>();
+
+function isActiveUserSession(
+  isMounted: boolean,
+  currentEpoch: number,
+  requestEpoch: number,
+  ownerUserId?: string
+): boolean {
+  const { isAuthenticated, user } = useAuthStore.getState();
+  return (
+    isMounted &&
+    currentEpoch === requestEpoch &&
+    isAuthenticated &&
+    (ownerUserId === undefined || user?.uid === ownerUserId)
+  );
 }
 
 export default function ChatWindow({
@@ -31,38 +36,143 @@ export default function ChatWindow({
   cohortId,
   onNewMessage,
 }: ChatWindowProps) {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const userId = useAuthStore((state) => state.user?.uid);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [ratedQuestionIds, setRatedQuestionIds] = useState<Set<string>>(new Set());
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [ratedQuestionIds, setRatedQuestionIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const { sendMessage, rateResolution } = useSupportChat();
+  const prevUserIdRef = useRef<string | undefined>(userId);
+  const sessionEpochRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const { sendMessage, getHistory, rateResolution } = useSupportChat();
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const userSwitched = prevUserIdRef.current !== userId;
+  const visibleMessages = isAuthenticated && !userSwitched ? messages : [];
+  const visibleRatedQuestionIds =
+    isAuthenticated && !userSwitched ? ratedQuestionIds : EMPTY_RATED_IDS;
+  const visibleInput = isAuthenticated && !userSwitched ? input : '';
+  const visibleLoading = isAuthenticated && !userSwitched && loading;
+  const visibleHistoryLoading =
+    isAuthenticated && (historyLoading || userSwitched);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
-
-  useEffect(() => {
-    // Load chat history on mount
-    const loadHistory = async () => {
-      // TODO: Implement history loading from API
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
     };
-    loadHistory();
   }, []);
+
+  useEffect(() => {
+    if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [visibleMessages.length]);
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('support_chat_history');
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (!isAuthenticated || prevUserIdRef.current !== userId) {
+      sessionEpochRef.current += 1;
+      setMessages([]);
+      setRatedQuestionIds(new Set());
+      setInput('');
+      setLoading(false);
+    }
+    prevUserIdRef.current = userId;
+
+    if (!isAuthenticated) {
+      setHistoryLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const requestEpoch = sessionEpochRef.current;
+    const ownerUserId = useAuthStore.getState().user?.uid;
+    setHistoryLoading(true);
+
+    const loadHistory = async () => {
+      try {
+        const data = await getHistory(50, ownerUserId);
+        if (
+          cancelled ||
+          !isActiveUserSession(
+            isMountedRef.current,
+            sessionEpochRef.current,
+            requestEpoch,
+            ownerUserId
+          )
+        ) {
+          return;
+        }
+        const mapped = mapHistoryToMessages(data?.questions ?? []);
+        setMessages(mapped.messages);
+        setRatedQuestionIds(mapped.ratedQuestionIds);
+      } catch (error) {
+        if (
+          cancelled ||
+          !isActiveUserSession(
+            isMountedRef.current,
+            sessionEpochRef.current,
+            requestEpoch,
+            ownerUserId
+          )
+        ) {
+          return;
+        }
+        console.error('Failed to load chat history:', error);
+        setMessages([]);
+      } finally {
+        if (
+          !cancelled &&
+          isActiveUserSession(
+            isMountedRef.current,
+            sessionEpochRef.current,
+            requestEpoch,
+            ownerUserId
+          )
+        ) {
+          setHistoryLoading(false);
+        }
+      }
+    };
+
+    loadHistory();
+    return () => {
+      cancelled = true;
+      sessionEpochRef.current += 1;
+    };
+  }, [getHistory, userId, isAuthenticated]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!input.trim() || loading) return;
+    const liveAuth = useAuthStore.getState();
+    const questionText = visibleInput.trim();
+    if (
+      !questionText ||
+      visibleLoading ||
+      visibleHistoryLoading ||
+      !liveAuth.isAuthenticated ||
+      (userId !== undefined && liveAuth.user?.uid !== userId)
+    ) {
+      return;
+    }
 
-    const userMessage: Message = {
+    const requestEpoch = sessionEpochRef.current;
+    const ownerUserId = liveAuth.user?.uid;
+    const userMessage: ChatMessage = {
       id: `msg-${Date.now()}`,
       type: 'user',
-      text: input,
+      text: questionText,
       timestamp: new Date(),
     };
 
@@ -73,13 +183,24 @@ export default function ChatWindow({
 
     try {
       const response = await sendMessage(
-        input,
+        questionText,
         courseId,
         courseVersionId,
-        cohortId
+        cohortId,
+        ownerUserId
       );
+      if (
+        !isActiveUserSession(
+          isMountedRef.current,
+          sessionEpochRef.current,
+          requestEpoch,
+          ownerUserId
+        )
+      ) {
+        return;
+      }
 
-      const botMessage: Message = {
+      const botMessage: ChatMessage = {
         id: `msg-${Date.now()}-bot`,
         type: 'bot',
         text: response.response,
@@ -94,16 +215,38 @@ export default function ChatWindow({
       };
 
       setMessages((prev) => [...prev, botMessage]);
-    } catch (error) {
-      const errorMessage: Message = {
-        id: `msg-${Date.now()}-error`,
-        type: 'bot',
-        text: 'Sorry, something went wrong. Please try again.',
-        timestamp: new Date(),
-      };
-      setMessages((prev) => [...prev, errorMessage]);
+    } catch {
+      if (
+        !isActiveUserSession(
+          isMountedRef.current,
+          sessionEpochRef.current,
+          requestEpoch,
+          ownerUserId
+        )
+      ) {
+        return;
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}-error`,
+          type: 'bot',
+          text: 'Sorry, something went wrong. Please try again.',
+          timestamp: new Date(),
+        },
+      ]);
     } finally {
-      setLoading(false);
+      if (
+        isActiveUserSession(
+          isMountedRef.current,
+          sessionEpochRef.current,
+          requestEpoch,
+          ownerUserId
+        )
+      ) {
+        setLoading(false);
+      }
     }
   };
 
@@ -111,13 +254,43 @@ export default function ChatWindow({
     questionId: string | undefined,
     rating: 'helpful' | 'not_helpful'
   ) => {
-    if (!questionId || ratedQuestionIds.has(questionId)) return;
+    const liveAuth = useAuthStore.getState();
+    if (
+      !questionId ||
+      visibleRatedQuestionIds.has(questionId) ||
+      !liveAuth.isAuthenticated ||
+      (userId !== undefined && liveAuth.user?.uid !== userId)
+    ) {
+      return;
+    }
+
+    const requestEpoch = sessionEpochRef.current;
+    const ownerUserId = liveAuth.user?.uid;
 
     try {
-      await rateResolution(questionId, rating);
+      await rateResolution(questionId, rating, ownerUserId);
+      if (
+        !isActiveUserSession(
+          isMountedRef.current,
+          sessionEpochRef.current,
+          requestEpoch,
+          ownerUserId
+        )
+      ) {
+        return;
+      }
       setRatedQuestionIds((prev) => new Set([...prev, questionId]));
     } catch (error) {
-      console.error('Failed to rate resolution:', error);
+      if (
+        isActiveUserSession(
+          isMountedRef.current,
+          sessionEpochRef.current,
+          requestEpoch,
+          ownerUserId
+        )
+      ) {
+        console.error('Failed to rate resolution:', error);
+      }
     }
   };
 
@@ -130,14 +303,21 @@ export default function ChatWindow({
       </div>
 
       {/* Messages Container */}
-      <div className='flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50'>
-        {messages.length === 0 && (
+      <div className='flex-1 overflow-y-auto p-4 space-y-3 bg-muted/30'>
+        {visibleHistoryLoading && visibleMessages.length === 0 && (
+          <div className='h-full flex items-center justify-center gap-2 text-xs text-muted-foreground'>
+            <Loader className='w-4 h-4 animate-spin' />
+            <span>Loading chat history...</span>
+          </div>
+        )}
+
+        {!visibleHistoryLoading && visibleMessages.length === 0 && (
           <div className='h-full flex items-center justify-center text-center'>
             <div className='space-y-2'>
-              <p className='text-sm text-gray-600'>
+              <p className='text-sm text-foreground'>
                 👋 Welcome! Ask me anything about:
               </p>
-              <ul className='text-xs text-gray-500 space-y-1'>
+              <ul className='text-xs text-muted-foreground space-y-1'>
                 <li>• Login & enrollment issues</li>
                 <li>• Video playback problems</li>
                 <li>• Proctoring requirements</li>
@@ -147,41 +327,49 @@ export default function ChatWindow({
           </div>
         )}
 
-        {messages.map((msg) => (
+        {visibleMessages.map((msg) => (
           <div key={msg.id} className='space-y-2'>
             <MessageBubble message={msg} />
 
-            {msg.canRate && msg.questionId && !ratedQuestionIds.has(msg.questionId) && (
-              <div className='flex gap-2 ml-8 mt-2'>
-                <button
-                  onClick={() => handleRate(msg.questionId, 'helpful')}
-                  className='inline-flex items-center gap-1 text-xs bg-white border border-gray-300 rounded px-2 py-1 hover:bg-green-50 hover:border-green-400 text-gray-600'
-                >
-                  <ThumbsUp className='w-3 h-3' />
-                  Helpful
-                </button>
-                <button
-                  onClick={() => handleRate(msg.questionId, 'not_helpful')}
-                  className='inline-flex items-center gap-1 text-xs bg-white border border-gray-300 rounded px-2 py-1 hover:bg-red-50 hover:border-red-400 text-gray-600'
-                >
-                  <ThumbsDown className='w-3 h-3' />
-                  Not helpful
-                </button>
-              </div>
-            )}
+            {msg.canRate &&
+              msg.questionId &&
+              !visibleRatedQuestionIds.has(msg.questionId) && (
+                <div className='flex gap-2 ml-8 mt-2'>
+                  <button
+                    onClick={() => handleRate(msg.questionId, 'helpful')}
+                    className='inline-flex items-center gap-1 text-xs bg-background border border-border rounded px-2 py-1 hover:bg-green-50 dark:hover:bg-green-950/40 hover:border-green-400 text-muted-foreground hover:text-foreground'
+                  >
+                    <ThumbsUp className='w-3 h-3' />
+                    Helpful
+                  </button>
+                  <button
+                    onClick={() => handleRate(msg.questionId, 'not_helpful')}
+                    className='inline-flex items-center gap-1 text-xs bg-background border border-border rounded px-2 py-1 hover:bg-red-50 dark:hover:bg-red-950/40 hover:border-red-400 text-muted-foreground hover:text-foreground'
+                  >
+                    <ThumbsDown className='w-3 h-3' />
+                    Not helpful
+                  </button>
+                </div>
+              )}
 
             {msg.isEscalated && msg.questionId && (
-              <EscalationForm questionId={msg.questionId} page={window.location.pathname} />
+              <EscalationForm
+                questionId={msg.questionId}
+                page={window.location.pathname}
+                initialSubmitted={Boolean(msg.hasEscalationReport)}
+              />
             )}
           </div>
         ))}
 
-        {loading && (
+        {visibleLoading && (
           <div className='flex gap-2'>
-            <div className='w-8 h-8 rounded-lg bg-gray-300 flex items-center justify-center'>
-              <Loader className='w-4 h-4 animate-spin text-gray-600' />
+            <div className='w-8 h-8 rounded-lg bg-muted flex items-center justify-center'>
+              <Loader className='w-4 h-4 animate-spin text-muted-foreground' />
             </div>
-            <div className='text-xs text-gray-500 self-center'>Searching for answer...</div>
+            <div className='text-xs text-muted-foreground self-center'>
+              Searching for answer...
+            </div>
           </div>
         )}
 
@@ -191,20 +379,22 @@ export default function ChatWindow({
       {/* Input Form */}
       <form
         onSubmit={handleSendMessage}
-        className='border-t border-gray-200 p-3 bg-white rounded-b-lg'
+        className='border-t border-border p-3 bg-background rounded-b-lg'
       >
         <div className='flex gap-2'>
           <input
             type='text'
-            value={input}
+            value={visibleInput}
             onChange={(e) => setInput(e.target.value)}
             placeholder='Type your question...'
-            disabled={loading}
-            className='flex-1 px-3 py-2 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100'
+            disabled={visibleLoading || visibleHistoryLoading}
+            className='flex-1 px-3 py-2 border border-input rounded text-sm text-foreground bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-muted disabled:text-muted-foreground'
           />
           <button
             type='submit'
-            disabled={loading || !input.trim()}
+            disabled={
+              visibleLoading || visibleHistoryLoading || !visibleInput.trim()
+            }
             className='px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
           >
             <Send className='w-4 h-4' />
