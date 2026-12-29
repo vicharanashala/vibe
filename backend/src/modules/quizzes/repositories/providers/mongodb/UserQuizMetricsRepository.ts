@@ -115,6 +115,30 @@ class UserQuizMetricsRepository {
     return result;
   }
 
+  /**
+   * Gives a student `remainingAttempts` attempts on a quiz, in every cohort they
+   * have taken it in. Past attempts are kept. Returns false if the student has
+   * no record for the quiz.
+   */
+  async resetRemainingAttempts(
+    userId: string,
+    quizId: string,
+    remainingAttempts: number,
+    session?: ClientSession,
+  ): Promise<boolean> {
+    await this.init();
+    // Older records store the IDs as strings.
+    const result = await this.userQuizMetricsCollection.updateMany(
+      {
+        userId: {$in: [userId, new ObjectId(userId)]},
+        quizId: {$in: [quizId, new ObjectId(quizId)]},
+      },
+      {$set: {remainingAttempts}},
+      {session},
+    );
+    return result.matchedCount > 0;
+  }
+
   async getByQuizId(
     quizId: string,
     session?: ClientSession,
