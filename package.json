@@ -11,6 +11,7 @@
 		"typescript": "^5.9.3"
 	},
 	"scripts": {
+		"dev": "node scripts/dev.mjs",
 		"prepare": "husky",
 		"binaries": "pnpx ts-node scripts/preload-mongo-binary.ts",
 		"vibe": "pnpx ts-node cli/src/cli.ts"
