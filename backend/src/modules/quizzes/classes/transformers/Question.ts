@@ -22,6 +22,7 @@ abstract class BaseQuestion implements IQuestion {
   createdBy?: string | ObjectId;
   text: string;
   type: QuestionType;
+  concepts?: string[];
   isParameterized: boolean;
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
@@ -40,6 +41,7 @@ abstract class BaseQuestion implements IQuestion {
     this.createdBy = new ObjectId(userId);
     this.text = question.text;
     this.type = question.type;
+    this.concepts = question.concepts;
     this.isParameterized = question.isParameterized;
     this.bloomLevel = question.bloomLevel;
     this.parameters = question.parameters;
