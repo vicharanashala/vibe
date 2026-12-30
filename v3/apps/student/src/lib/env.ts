@@ -15,6 +15,8 @@ export const env = {
     projectId,
     appId: e.VITE_FIREBASE_APP_ID as string | undefined,
   },
+  /** Records tab, focus and idle signals in strict-mode lessons. Off unless "true". */
+  engagementTracking: e.VITE_ENGAGEMENT_TRACKING === 'true',
   /** Google reCAPTCHA v2 (same variables as the current app). Off unless VITE_IS_RECAPTCHA_ENABLED is "true". */
   recaptcha: {
     enabled: e.VITE_IS_RECAPTCHA_ENABLED === 'true' && !!e.VITE_RECAPTCHA_SITE_KEY,

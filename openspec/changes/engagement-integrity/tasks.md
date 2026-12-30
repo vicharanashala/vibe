@@ -1,0 +1,5 @@
+- [x] 1. Types and score engine
+- [x] 2. Memory and Mongo stores, service
+- [x] 3. Validators, controller, permissions, module wiring
+- [x] 4. Unit tests
+- [ ] 5. Manual check against a running backend with the Auth emulator

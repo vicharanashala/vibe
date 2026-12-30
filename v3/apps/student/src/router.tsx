@@ -24,6 +24,7 @@ import { LoginPage } from '@/features/auth/login-page';
 import { SignupPage } from '@/features/auth/signup-page';
 import { CoursePage } from '@/features/courses/course-page';
 import { CoursesPage } from '@/features/courses/courses-page';
+import { EngagementDashboard } from '@/features/engagement/engagement-dashboard';
 import { ExplorePage } from '@/features/explore/explore-page';
 import { HomePage } from '@/features/home/home-page';
 import { LessonPage, ProctoringSession } from '@/features/learn/lesson-page';
@@ -154,6 +155,14 @@ const courseRoute = createRoute({
   },
 });
 const profileRoute = createRoute({ getParentRoute: () => appRoute, path: '/profile', component: ProfilePage });
+const engagementRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/engagement/$sessionId',
+  component: function EngagementRoute() {
+    const { sessionId } = engagementRoute.useParams();
+    return <EngagementDashboard key={sessionId} sessionId={sessionId} />;
+  },
+});
 const checkDeviceRoute = createRoute({ getParentRoute: () => appRoute, path: '/check-device', component: CheckDevicePage });
 
 /**
@@ -254,7 +263,7 @@ const routeTree = rootRoute.addChildren([
   learnRoute,
   registerRoute,
   ...legacyRegisterRoutes,
-  appRoute.addChildren([homeRoute, coursesRoute, exploreRoute, courseRoute, profileRoute, checkDeviceRoute]),
+  appRoute.addChildren([engagementRoute, homeRoute, coursesRoute, exploreRoute, courseRoute, profileRoute, checkDeviceRoute]),
   adminLayoutRoute.addChildren([adminIndexRoute, adminCoursesRoute, adminCourseRoute, adminUsersRoute]),
   studioEditorLayoutRoute.addChildren([lessonEditorRoute]),
 ]);
