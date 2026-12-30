@@ -151,6 +151,8 @@ import {
 import { fixActions } from './proctoring/fix-actions';
 import { deviceEntries, modelEntry, ProctoringSetup, type SetupEntry } from './proctoring/proctoring-setup';
 import { YouTubePlayer } from './youtube-player';
+import { useEngagementTracker } from '@/features/engagement/use-engagement-tracker';
+import { env } from '@/lib/env';
 import { useStudyViewRecorder } from './use-study-view-recorder';
 
 const HEARTBEAT_MS = 30_000;
@@ -983,6 +985,19 @@ function GreenQuiz({
   const watchItem = useRef<Promise<string> | null>(null);
   const [answering, setAnswering] = useState(false);
   const [lockedBy, setLockedBy] = useState<LockedLevel | null>(null);
+  const { recordQuizRetry } = useEngagementTracker({
+    courseId: ref.courseId,
+    versionId: ref.versionId,
+    itemId: ref.itemId,
+    enabled: env.engagementTracking,
+  });
+  const attempts = useRef(0);
+  // Each time answering starts again in this visit, that is a retry.
+  useEffect(() => {
+    if (!answering) return;
+    attempts.current += 1;
+    if (attempts.current > 1) recordQuizRetry();
+  }, [answering, recordQuizRetry]);
 
   // Already-passed quizzes can be retaken for practice without touching progress.
   const ensureWatchItem = useCallback(async () => {
@@ -1312,6 +1327,21 @@ function GreenLesson({
   const alreadyDone = Boolean(item.isAlreadyWatched);
   const goToNext = useGoToNext(ref, alreadyDone);
   const showLockIfLocked = useShowLockIfLocked(ref);
+
+  const { recordRewatch } = useEngagementTracker({
+    courseId: ref.courseId,
+    versionId: ref.versionId,
+    itemId: ref.itemId,
+    enabled: env.engagementTracking,
+    // Reading has no media, so idle detection stays on for it.
+    mediaPlaying: playing,
+  });
+  const rewatched = useRef(false);
+  useEffect(() => {
+    if (!playing || !alreadyDone || rewatched.current) return;
+    rewatched.current = true;
+    recordRewatch();
+  }, [playing, alreadyDone, recordRewatch]);
 
   // Open a watch-time record for items not completed yet.
   useEffect(() => {

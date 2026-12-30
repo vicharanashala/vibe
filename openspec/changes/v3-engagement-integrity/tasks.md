@@ -1,0 +1,5 @@
+- [x] 1. Tracker hook with tests
+- [x] 2. Report page, timeline, filters, states, with tests
+- [x] 3. Route and lesson wiring
+- [ ] 4. Manual browser check
+- [ ] 5. Learner disclosure text and a link to the report
