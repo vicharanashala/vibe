@@ -4,7 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Target, CheckCircle2, TrendingUp, ArrowUpRight, BrainCircuit } from "lucide-react";
-import { useGetLearningGaps } from "@/hooks/hooks";
+import {useGetLearningGaps} from "@/hooks/use-concept-gap";
 
 interface ConceptMasteryWidgetProps {
   courseId: string;

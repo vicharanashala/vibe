@@ -27,3 +27,6 @@ export function useRecommendations(courseId: string, courseVersionId: string) {
     enabled: !!courseId && !!courseVersionId,
   });
 }
+
+export const useGetLearningGaps = useLearningGaps;
+export const useGetRecommendations = useRecommendations;

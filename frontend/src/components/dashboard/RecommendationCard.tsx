@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { BookOpen, AlertTriangle, Sparkles, HelpCircle, ArrowRight, CheckCircle2, MessageSquare, Video } from "lucide-react";
-import { useGetRecommendations } from "@/hooks/hooks";
-import { AiAssistantModal } from "@/components/ai/AiAssistantModal";
+import { useGetRecommendations } from "@/hooks/use-concept-gap";
 
 interface RecommendationCardProps {
   courseId: string;
@@ -21,8 +20,6 @@ export const RecommendationCard: React.FC<RecommendationCardProps> = ({
   onOpenChatbotPrompt,
 }) => {
   const { data: recommendations, isLoading, error } = useGetRecommendations(courseId, versionId);
-  const [activePrompt, setActivePrompt] = useState<string | null>(null);
-  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
   if (isLoading) {
     return (
@@ -154,41 +151,19 @@ export const RecommendationCard: React.FC<RecommendationCardProps> = ({
               </div>
             )}
 
-            {/* Chatbot Prompt Shortcut */}
+            {/* Chatbot Prompt */}
             {rec.chatbotPrompt && (
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-primary/5 border border-primary/20">
+              <div className="flex items-center p-2.5 rounded-lg bg-primary/5 border border-primary/20">
                 <div className="flex items-center space-x-2 text-xs text-foreground font-medium">
                   <MessageSquare className="w-4 h-4 text-primary shrink-0" />
                   <span className="truncate italic">"{rec.chatbotPrompt}"</span>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    if (onOpenChatbotPrompt) {
-                      onOpenChatbotPrompt(rec.chatbotPrompt);
-                    }
-                    setActivePrompt(rec.chatbotPrompt);
-                    setIsAiModalOpen(true);
-                  }}
-                  className="h-7 text-xs border-primary/30 text-primary hover:bg-primary/10 shrink-0 ml-2"
-                >
-                  Ask AI Assistant
-                </Button>
               </div>
             )}
           </div>
         ))}
       </CardContent>
 
-      {/* AI Assistant Chat Modal */}
-      <AiAssistantModal
-        isOpen={isAiModalOpen}
-        onOpenChange={setIsAiModalOpen}
-        courseId={courseId}
-        courseVersionId={versionId}
-        initialPrompt={activePrompt || undefined}
-      />
     </Card>
   );
 };

@@ -8,6 +8,7 @@ import {QuestionBankController} from './controllers/QuestionBankController.js';
 import {coursesContainerModule} from '#courses/container.js';
 import {AttemptController} from './controllers/AttemptController.js';
 import {QuizController} from './controllers/QuizController.js';
+import {ConceptGapController} from './controllers/ConceptGapController.js';
 import { } from './classes/validators/QuestionBankValidator.js';
 import { QUESTIONBANK_VALIDATORS, QUESTION_VALIDATORS, QUIZ_VALIDATORS } from './classes/validators/index.js';
 import { } from './classes/validators/QuizValidator.js';
@@ -31,6 +32,7 @@ export const quizzesModuleControllers: Function[] = [
   QuestionBankController,
   AttemptController,
   QuizController,
+  ConceptGapController,
 ];
 
 export async function setupQuizzesContainer(): Promise<void> {
