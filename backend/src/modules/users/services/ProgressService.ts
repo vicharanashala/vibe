@@ -1638,8 +1638,8 @@ class ProgressService extends BaseService {
           videoEndTimeInSeconds - videoStartTimeInSeconds;
 
         // Security Rule
-        // - Must have watched at least 95% of the video
-        const minimumRequired = totalVideoDuration * 0.95;
+        // - Must have watched at least 95% of the video, accounting for up to 2x playback speed
+        const minimumRequired = (totalVideoDuration * 0.95) / 2;
 
         return adjustedDuration >= minimumRequired;
 
