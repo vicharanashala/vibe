@@ -17,7 +17,7 @@ import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type FlatIte
 import { cn } from '@/lib/utils';
 
 import { CourseCover, ProgressBar, ProgressMeter, STRICT_PROGRESS_HINT, StudyProgressSummary, itemTypeMeta } from './course-ui';
-import { useStudyProgress } from '@/features/learn/queries';
+import { practiceScore, useStudyProgress } from '@/features/learn/queries';
 import { CourseSwitcher } from './course-switcher';
 import {
   useCourseVersion,
@@ -43,6 +43,8 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
   const [track, setTrack] = useCourseTrack(versionId, courseMode);
   const study = useStudyProgress(courseId, versionId);
   const studied = new Set(study.data?.studiedItemIds ?? []);
+  // Practice scores (study mode only); left out by the backend for quizzes that hide scores.
+  const practiceBest = new Map((study.data?.quizResults ?? []).flatMap((r) => (practiceScore(r) ? [[r.quizId, practiceScore(r)!] as const] : [])));
   // The course name/description live on the enrolment, not the version.
   const enrollment = useEnrollments('active').data?.enrollments.find((e) => e.courseVersionId === versionId);
   // Strict mode's counts come from the backend, and the open section already
@@ -202,6 +204,7 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
                 track={track}
                 courseMode={courseMode}
                 studied={studied}
+                practiceBest={practiceBest}
                 currentPath={track === 'blue' ? (next ?? undefined) : path.data}
                 hiddenSections={hiddenSections}
                 progress={moduleProgress.data?.find((p) => p.moduleId === m.moduleId)}
@@ -257,6 +260,7 @@ function ModuleBlock({
   track,
   courseMode,
   studied,
+  practiceBest,
   currentPath,
   hiddenSections,
   progress,
@@ -268,6 +272,7 @@ function ModuleBlock({
   track: Track;
   courseMode: ReturnType<typeof courseModeOf>;
   studied: Set<string>;
+  practiceBest: Map<string, string>;
   currentPath?: CurrentPath;
   /** Sections not shown in this track (study mode: sections with only quizzes). */
   hiddenSections: Set<string>;
@@ -303,6 +308,7 @@ function ModuleBlock({
             versionId={versionId}
             track={track}
             studied={studied}
+            practiceBest={practiceBest}
             moduleId={m.moduleId}
             sectionId={s.sectionId}
             studyParents={{ module: m, section: s, courseMode }}
@@ -321,6 +327,7 @@ function SectionBlock({
   versionId,
   track,
   studied,
+  practiceBest,
   moduleId,
   sectionId,
   studyParents,
@@ -331,8 +338,10 @@ function SectionBlock({
   courseId: string;
   versionId: string;
   track: Track;
-  /** Lessons that count towards study progress (studied, or completed in strict mode). */
+  /** Lessons that count towards study progress (studied, practised, or completed in strict mode). */
   studied: Set<string>;
+  /** Best practice score per quiz ("4/5"), shown in study mode only. */
+  practiceBest: Map<string, string>;
   moduleId: string;
   sectionId: string;
   /** The section, module and course mode, for resolving each item's modes. */
@@ -384,7 +393,11 @@ function SectionBlock({
                 <ItemContent className="min-w-0">
                   <ItemTitle className="w-full truncate">{item.name}</ItemTitle>
                   <ItemDescription>
-                    {locked ? `${meta.label} · Locked by your instructor` : meta.label}
+                    {locked
+                      ? `${meta.label} · Locked by your instructor`
+                      : track === 'blue' && practiceBest.has(item._id)
+                        ? `${meta.label} · Practice best ${practiceBest.get(item._id)}`
+                        : meta.label}
                   </ItemDescription>
                 </ItemContent>
                 <ItemActions>
@@ -400,9 +413,9 @@ function SectionBlock({
                     <span className="sr-only">Completed</span>
                   </span>
                 ) : track === 'blue' && studied.has(item._id) ? (
-                  <span className="grid size-6 place-items-center rounded-full bg-sky-500 text-white" title="Studied">
+                  <span className="grid size-6 place-items-center rounded-full bg-sky-500 text-white" title={item.type === 'QUIZ' ? 'Practised' : 'Studied'}>
                     <CheckIcon className="size-3.5" aria-hidden />
-                    <span className="sr-only">Studied</span>
+                    <span className="sr-only">{item.type === 'QUIZ' ? 'Practised' : 'Studied'}</span>
                   </span>
                 ) : locked || otherMode ? null : !isCurrent ? (
                   <CircleIcon className="size-5 text-muted-foreground/50" aria-label="Not started" />
