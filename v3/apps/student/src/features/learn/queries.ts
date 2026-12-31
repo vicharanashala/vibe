@@ -3,7 +3,7 @@ import { unwrap } from '@vibe/api';
 
 import { courseKeys } from '@/features/courses/queries';
 import { api } from '@/lib/api';
-import type { ResolvedStudyMode } from '@/features/study-mode/study-mode';
+import type { ResolvedStrictMode, ResolvedStudyMode } from '@/features/study-mode/study-mode';
 
 export interface DetectorSetting {
   detectorName: string;
@@ -19,8 +19,10 @@ export interface LessonItem {
   isAlreadyWatched?: boolean;
   /** Resolved server-side: item > module > course setting. */
   proctoringDetectors?: DetectorSetting[];
-  /** Whether study mode is allowed for this item, resolved server-side (item > section > module). */
+  /** Whether study mode is allowed for this item, resolved server-side (course mode, then item > section > module). */
   studyMode?: ResolvedStudyMode;
+  /** Whether the item is in strict mode, resolved the same way. */
+  strictMode?: ResolvedStrictMode;
   details: {
     // VIDEO
     URL?: string;

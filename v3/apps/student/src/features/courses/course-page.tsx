@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TrackBadge } from '@/features/learn/lesson-page';
 import { resolveContentLock, type ContentLockNode } from '@/features/content-lock/content-lock';
-import { courseModeOf, itemsForTrack, type ModeNode } from '@/features/study-mode/study-mode';
+import { availableIn, courseModeOf, itemsForTrack, resolveModes, type ModeNode, type TrackItem } from '@/features/study-mode/study-mode';
 import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type FlatItem, type Track } from '@/features/learn/tracks';
 import { cn } from '@/lib/utils';
 
@@ -38,14 +38,25 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
   const path = useCurrentPath(courseId, versionId);
   const moduleProgress = useModuleProgress(courseId, versionId);
   const consent = useEthicsConsent(courseId, versionId);
-  const [track, setTrack] = useCourseTrack(versionId);
+  // A strict-only or study-only course uses that mode whatever was chosen before.
+  const courseMode = courseModeOf(version.data);
+  const [track, setTrack] = useCourseTrack(versionId, courseMode);
   const study = useStudyProgress(courseId, versionId);
   const studied = new Set(study.data?.studiedItemIds ?? []);
   // The course name/description live on the enrolment, not the version.
   const enrollment = useEnrollments('active').data?.enrollments.find((e) => e.courseVersionId === versionId);
-  // Study mode hides quizzes; the whole syllabus tells which sections hold
-  // only quizzes and what to continue with instead of a quiz.
-  const syllabus = useFlatSyllabus(track === 'blue' ? version.data : undefined);
+  // Strict mode's counts come from the backend, and the open section already
+  // loads the lessons around "where you left off". Only when that lesson isn't
+  // in strict mode, and always in study mode (its counts, sections with nothing
+  // to show), is the whole syllabus loaded.
+  const at = path.data?.item && path.data.module && path.data.section ? path.data : null;
+  const atSection = useSectionItems(versionId, at?.module?.id ?? '', at?.section?.id ?? '', !!at && track === 'green');
+  const atModule = version.data?.modules.find((m) => m.moduleId === at?.module?.id);
+  const atItem = atSection.data?.find((i) => i._id === at?.item?.id);
+  const atNotStrict =
+    !!atItem &&
+    !availableIn(resolveModes(atItem, atModule?.sections.find((sec) => sec.sectionId === at?.section?.id), atModule, courseMode), 'green');
+  const syllabus = useFlatSyllabus(track === 'blue' || atNotStrict ? version.data : undefined);
 
   if (version.isPending) {
     return (
@@ -70,23 +81,30 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
 
   const modules = visibleInOrder(version.data.modules);
   const pct = percentage.data?.percentCompleted ?? 0;
-  const quizCount = version.data.itemCounts?.QUIZ ?? 0;
-  const strictTotal = percentage.data?.totalItems ?? version.data.totalItems ?? 0;
-  const totalItems = track === 'blue' ? Math.max(0, (version.data.totalItems ?? strictTotal) - quizCount) : strictTotal;
   const name = enrollment?.course.name ?? 'Course';
-  const counts = Object.entries(version.data.itemCounts ?? {}).filter(([type, n]) => n && !(track === 'blue' && type === 'QUIZ'));
+  const listed = syllabus.pending ? [] : syllabusForTrack(version.data, syllabus.items, track);
+  const here = listed.filter((item) => item.availableHere);
+  // Strict counts are the backend's (it leaves out lessons not in strict mode);
+  // study counts are the lessons study mode offers.
+  const strictTotal = percentage.data?.totalItems ?? version.data.totalItems ?? 0;
+  const totalItems = track === 'blue' ? (syllabus.pending ? undefined : here.length) : strictTotal;
+  const counts: [string, number][] =
+    track === 'blue'
+      ? [...here.reduce((byType, item) => byType.set(item.type, (byType.get(item.type) ?? 0) + 1), new Map<string, number>())]
+      : (Object.entries(version.data.itemCounts ?? {}).filter(([, n]) => n) as [string, number][]);
 
   // Sections (and modules) whose lessons are all in neither mode aren't shown.
   const hiddenSections = new Set<string>();
   if (track === 'blue' && !syllabus.pending) {
-    const listed = new Set(syllabusForTrack(version.data, syllabus.items, track).map((item) => item.sectionId));
-    for (const item of syllabus.items) if (!listed.has(item.sectionId)) hiddenSections.add(item.sectionId);
+    const shown = new Set(listed.map((item) => item.sectionId));
+    for (const item of syllabus.items) if (!shown.has(item.sectionId)) hiddenSections.add(item.sectionId);
   }
   const shownModules = modules.filter((m) => !visibleInOrder(m.sections).length || visibleInOrder(m.sections).some((sec) => !hiddenSections.has(sec.sectionId)));
 
   const pathNext = path.data?.item && path.data.module && path.data.section ? path.data : null;
-  // In study mode, "where you left off" is never a quiz: the next lesson after it instead.
-  const next = track === 'blue' && pathNext?.item?.type === 'QUIZ' ? studyContinueTarget(syllabus.items, pathNext.item.id) : pathNext;
+  // "Where you left off" is never a lesson this mode doesn't offer: the next one it does instead.
+  const atPath = pathNext ? listed.find((i) => i._id === pathNext.item!.id) : undefined;
+  const next = atPath && !atPath.availableHere ? continueTarget(listed, atPath._id) : pathNext;
   const continueLabel = track === 'blue' ? 'Study where you left off' : pct > 0 ? 'Continue where you left off' : 'Start course';
   const continueLink = next && {
     to: '/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId' as const,
@@ -121,7 +139,7 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
         )}
         <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <li>{shownModules.length} modules</li>
-          <li>{totalItems} lessons</li>
+          {totalItems !== undefined && <li>{totalItems} lessons</li>}
           {counts.map(([type, n]) => (
             <li key={type}>
               {n} {itemTypeMeta(type).label.toLowerCase()}
@@ -164,14 +182,14 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
           percentage.data?.completed && <p className="mt-6 text-sm font-medium text-emerald-700 dark:text-emerald-400">Course completed</p>
         )}
 
-        <TrackSwitcher track={track} onChange={setTrack} />
+        {courseMode === 'both' ? <TrackSwitcher track={track} onChange={setTrack} /> : <SingleModeNote track={track} />}
 
         <section aria-labelledby="syllabus-title" className="mt-10 border-t border-border pt-8">
           <h2 id="syllabus-title" className="text-xl font-semibold">
             Syllabus
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {shownModules.length} modules · {totalItems} lessons
+            {shownModules.length} modules{totalItems !== undefined && ` · ${totalItems} lessons`}
           </p>
           <ol className="mt-6 flex flex-col gap-8">
             {shownModules.map((m, i) => (
@@ -182,7 +200,7 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
                 courseId={courseId}
                 versionId={versionId}
                 track={track}
-                courseMode={courseModeOf(version.data)}
+                courseMode={courseMode}
                 studied={studied}
                 currentPath={track === 'blue' ? (next ?? undefined) : path.data}
                 hiddenSections={hiddenSections}
@@ -317,7 +335,7 @@ function SectionBlock({
   studied: Set<string>;
   moduleId: string;
   sectionId: string;
-  /** The section and module, for resolving each item's study-mode setting. */
+  /** The section, module and course mode, for resolving each item's modes. */
   studyParents: { module: ModeNode & ContentLockNode; section: ModeNode & ContentLockNode; courseMode: ReturnType<typeof courseModeOf> };
   name: string;
   defaultOpen: boolean;
@@ -354,9 +372,9 @@ function SectionBlock({
             const meta = itemTypeMeta(item.type);
             const Icon = meta.icon;
             const isCurrent = item._id === currentItemId;
-            // Study mode ignores linear order, but can't open quizzes or content
-            // the instructor has made strict-only; those link to strict mode.
-            const strictOnly = track === 'blue' && !item.availableHere;
+            // A lesson this mode doesn't offer is listed with the mode it is in,
+            // and opens there.
+            const otherMode: Track | null = item.availableHere ? null : track === 'blue' ? 'green' : 'blue';
             const locked = resolveContentLock(item, studyParents.section, studyParents.module).locked;
             const row = (
               <>
@@ -366,15 +384,16 @@ function SectionBlock({
                 <ItemContent className="min-w-0">
                   <ItemTitle className="w-full truncate">{item.name}</ItemTitle>
                   <ItemDescription>
-                    {locked
-                      ? `${meta.label} · Locked by your instructor`
-                      : strictOnly
-                        ? `${meta.label} · Strict mode only`
-                        : meta.label}
+                    {locked ? `${meta.label} · Locked by your instructor` : meta.label}
                   </ItemDescription>
                 </ItemContent>
                 <ItemActions>
                 {locked && <LockIcon className="size-4 text-muted-foreground" aria-label="Locked by your instructor" />}
+                {otherMode && !locked && (
+                  <Badge variant="outline" className="text-muted-foreground">
+                    {TRACKS[otherMode].label} only
+                  </Badge>
+                )}
                 {item.isCompleted ? (
                   <span className="grid size-6 place-items-center rounded-full bg-emerald-600 text-white" title="Completed">
                     <CheckIcon className="size-3.5" aria-hidden />
@@ -385,9 +404,7 @@ function SectionBlock({
                     <CheckIcon className="size-3.5" aria-hidden />
                     <span className="sr-only">Studied</span>
                   </span>
-                ) : locked ? null : strictOnly ? (
-                  <LockIcon className="size-4 text-muted-foreground/60" aria-label="Strict mode only" />
-                ) : !isCurrent ? (
+                ) : locked || otherMode ? null : !isCurrent ? (
                   <CircleIcon className="size-5 text-muted-foreground/50" aria-label="Not started" />
                 ) : null}
                 </ItemActions>
@@ -403,12 +420,12 @@ function SectionBlock({
                 <Item
                   variant="outline"
                   size="sm"
-                  className={cn(rowClass, strictOnly && 'opacity-70')}
+                  className={cn(rowClass, otherMode && 'opacity-70')}
                   render={
                     <Link
                       to="/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId"
                       params={{ courseId, versionId, moduleId, sectionId, itemId: item._id }}
-                      search={{ track: strictOnly ? 'green' : track }}
+                      search={{ track: otherMode ?? track }}
                     />
                   }
                 >
@@ -450,14 +467,29 @@ function TrackSwitcher({ track, onChange }: { track: Track; onChange: (t: Track)
   );
 }
 
+/** A strict-only or study-only course: no picker, just which mode it uses. */
+function SingleModeNote({ track }: { track: Track }) {
+  return (
+    <Card size="sm" role="region" aria-labelledby="track-title" className="mt-8">
+      <CardHeader>
+        <CardTitle id="track-title">This course is {TRACKS[track].label.toLowerCase()} only</CardTitle>
+      </CardHeader>
+      <CardContent className="flex items-start gap-3">
+        <TrackBadge track={track} className="shrink-0" />
+        <p className="text-sm text-muted-foreground">{TRACKS[track].description}</p>
+      </CardContent>
+    </Card>
+  );
+}
+
 /**
- * Study mode's Continue target when the student's current item is a quiz: the
- * next non-quiz lesson after it in the syllabus, else the last one before it.
+ * The Continue target when the student's current lesson isn't offered in this
+ * mode: the next lesson after it that is, else the last one before it.
  */
-function studyContinueTarget(items: FlatItem[], quizId: string): CurrentPath | null {
-  const at = items.findIndex((i) => i._id === quizId);
+function continueTarget(items: TrackItem<FlatItem>[], itemId: string): CurrentPath | null {
+  const at = items.findIndex((i) => i._id === itemId);
   if (at < 0) return null;
-  const pick = items.slice(at + 1).find((i) => i.type !== 'QUIZ') ?? [...items.slice(0, at)].reverse().find((i) => i.type !== 'QUIZ');
+  const pick = items.slice(at + 1).find((i) => i.availableHere) ?? [...items.slice(0, at)].reverse().find((i) => i.availableHere);
   return pick
     ? {
         module: { id: pick.moduleId, name: '' },

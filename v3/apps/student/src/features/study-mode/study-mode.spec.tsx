@@ -204,6 +204,8 @@ describe('instructor-disabled study mode', () => {
   it('marks strict-only content in the study-mode outline and links it to strict mode', async () => {
     const version = structuredClone(fixtures.courseVersion);
     version.modules[0].sections[0] = { ...version.modules[0].sections[0], studyModeEnabled: false } as never;
+    // One module: every section of the fixture serves the same lessons.
+    version.modules = version.modules.slice(0, 1);
     withGet({ [CONSENT]: { signed: true }, [VERSION]: version });
     const user = userEvent.setup();
     renderApp(`/courses/${enrollment.courseId}/${enrollment.courseVersionId}`);
@@ -239,12 +241,21 @@ describe('strict mode on a phone', () => {
     expect(screen.queryByRole('link', { name: 'Open in study mode' })).not.toBeInTheDocument();
   });
 
-  it('does not offer study mode for a quiz', async () => {
+  it('offers to practise a study-allowed quiz in study mode, and starts no attempt', async () => {
     withGet({ [CONSENT]: { signed: true }, [ITEM]: fixtures.itemQuiz });
     renderApp(`${base}/${path.item.id}?track=green`);
     expect(await screen.findByRole('heading', { name: 'Continue on a computer' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open in study mode' })).not.toBeInTheDocument();
+    const practise = screen.getByRole('link', { name: 'Practise in study mode' });
+    expect(practise.getAttribute('href')).toContain('track=blue');
     expect(api.POST.mock.calls.some(([p]) => p === '/api/quizzes/{quizId}/attempt')).toBe(false);
+  });
+
+  it('does not offer study mode for a quiz the instructor keeps strict-only', async () => {
+    withGet({ [CONSENT]: { signed: true }, [ITEM]: () => disabledBy('item') });
+    renderApp(`${base}/${path.item.id}?track=green`);
+    expect(await screen.findByRole('heading', { name: 'Continue on a computer' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Practise in study mode' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open in study mode' })).not.toBeInTheDocument();
   });
 
   it('still opens study mode on a phone', async () => {
