@@ -1237,9 +1237,29 @@ export interface paths {
         };
         /**
          * Get the caller's study progress in a course version
-         * @description Study-allowed videos and articles the caller studied in study mode or completed in strict mode, over all study-allowed videos and articles. Separate from (and never part of) strict progress.
+         * @description Study-allowed videos, articles and quizzes the caller studied or practised in study mode or completed in strict mode, over all study-allowed videos, articles and quizzes, with their study quiz results. Separate from (and never part of) strict progress.
          */
         get: operations["ProgressController.getStudyProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/progress/courses/{courseId}/versions/{versionId}/study-quiz-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the caller's study quiz results in a course version
+         * @description Per quiz the caller practised in study mode: number of practice submissions, best and latest score, maximum score, first and last practice. Scores are left out for quizzes that don't show the score after submission. Strict attempts never appear here.
+         */
+        get: operations["ProgressController.getStudyQuizResults"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2427,6 +2447,28 @@ export interface paths {
         patch: operations["CourseVersionController.updateStatus"];
         trace?: never;
     };
+    "/api/courses/versions/{versionId}/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the course mode
+         * @description Sets which modes the course version is offered in: both (default; each module, section and item follows its own settings), strict (the whole course is strict mode only) or study (the whole course is study mode only). Lower settings are kept but ignored until the course is back to both, a switch refused with 409 NO_MODE_AVAILABLE if it would leave any module, section or item in neither mode. Recomputes strict totals and every enrolled student's strict progress.<br/>
+         *     Accessible to:
+         *     - Instructors or managers of the course.
+         */
+        put: operations["CourseVersionController.updateCourseMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/{courseId}/versions/{versionId}/cohorts": {
         parameters: {
             query?: never;
@@ -2890,6 +2932,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/versions/{versionId}/items/{itemId}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this item's availability (study mode, strict mode or both)
+         * @description Sets the item's own study-mode and strict-mode settings at once from one value: inherit (clears both, follow its section and module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+         *     Accessible to:
+         *     - Instructors, managers, and teaching assistants of the course.
+         */
+        put: operations["ItemController.updateAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/versions/{versionId}/items/{itemId}/lock": {
         parameters: {
             query?: never;
@@ -3072,6 +3136,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/versions/{versionId}/modules/{moduleId}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this module's availability (study mode, strict mode or both)
+         * @description Sets the module's study-mode and strict-mode settings at once from one value: inherit (clears both), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+         *     Accessible to:
+         *     - Instructors or managers of the course.
+         */
+        put: operations["ModuleController.updateAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/versions/{versionId}/modules/{moduleId}/lock": {
         parameters: {
             query?: never;
@@ -3197,6 +3283,28 @@ export interface paths {
          *     - Instructors or managers of the course.
          */
         put: operations["SectionController.updateStrictMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this section's availability (study mode, strict mode or both)
+         * @description Sets the section's study-mode and strict-mode settings at once from one value: inherit (clears both, follow the module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+         *     Accessible to:
+         *     - Instructors or managers of the course.
+         */
+        put: operations["SectionController.updateAvailability"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4396,6 +4504,50 @@ export interface paths {
         get: operations["AttemptController.exportQuizAttempts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quizzes/{quizId}/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a study-mode practice attempt
+         * @description Draws the quiz's questions as a strict attempt would, for practice in study mode. Never uses or changes strict attempts, deadlines or progress. Refused with STUDY_MODE_DISABLED where study mode is off, CONTENT_LOCKED when locked, 404 when the quiz isn't in the course version.<br/>
+         *     Accessible to:
+         *     - Anyone enrolled in the course version.
+         */
+        post: operations["PracticeController.start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quizzes/{quizId}/practice/{practiceId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a study-mode practice attempt
+         * @description Grades the practice attempt like a strict attempt and returns the result exactly as the quiz's own after-submission settings allow. Submitting again returns the first result; 410 once the attempt is over 24 hours old. Stores a study result for students only, never a strict submission.<br/>
+         *     Accessible to:
+         *     - The student who started it.
+         */
+        post: operations["PracticeController.submit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6187,6 +6339,26 @@ export interface paths {
          * @description Checks at paste time whether the video can be embedded. A video ViBe cannot embed cannot be tracked either, so the instructor is told before any share link is generated.
          */
         post: operations["ShareLinkController.validateYouTubeUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share-links/youtube/{videoId}/captions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch captions for a YouTube video
+         * @description Returns timestamped subtitle cues so the student player can render captions cleanly inside the cropped frame.
+         */
+        get: operations["ShareLinkController.getYouTubeCaptions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8331,6 +8503,12 @@ export interface components {
              * @example https://discord.gg/abc123
              */
             readonly supportLink?: string;
+            /**
+             * @description Which modes the course is offered in. 'strict' or 'study' overrides every module, section and item mode setting; a version saved without one reads as 'both'.
+             * @example both
+             * @enum {string}
+             */
+            readonly courseMode?: "both" | "strict" | "study";
             /** @description Array of cohort names in a course version */
             cohorts?: unknown[];
             /** @description Array of cohort details in a course version */
@@ -8471,6 +8649,30 @@ export interface components {
         UpdateCourseVersionStatusBody: {
             /** @enum {string} */
             versionStatus: "active" | "archived";
+        };
+        UpdateCourseModeParams: {
+            /**
+             * Version ID
+             * @description ID of the course version to update
+             */
+            versionId: string;
+        };
+        UpdateCourseModeBody: {
+            /**
+             * @description 'both' (default) offers every lesson per its own module, section and item settings; 'strict' or 'study' makes the whole course that one mode, keeping but ignoring the lower settings.
+             * @example strict
+             * @enum {string}
+             */
+            courseMode: "both" | "strict" | "study";
+        };
+        UpdateCourseModeResponse: {
+            /** @description ID of the course version */
+            versionId: string;
+            /**
+             * @description The course mode now stored
+             * @enum {string}
+             */
+            courseMode: "both" | "strict" | "study";
         };
         CreateModuleBody: {
             /**
@@ -9411,6 +9613,8 @@ export interface components {
             version: string;
             description?: string;
             supportLink?: string;
+            /** @enum {string} */
+            courseMode?: "both" | "strict" | "study";
         };
         BundleSource: {
             courseId?: string;
@@ -9466,6 +9670,49 @@ export interface components {
              * @description true locks this for students, false keeps it open inside something locked, null clears the setting so it inherits.
              */
             isLocked?: boolean | null;
+        };
+        AvailabilityBody: {
+            /**
+             * Available in
+             * @description Sets both mode settings at once: 'inherit' clears both (follow the level above), 'both' is study on and strict on, 'study' is study on and strict off, 'strict' is study off and strict on. There is no value for neither mode.
+             * @example study
+             * @enum {string}
+             */
+            mode: "inherit" | "both" | "study" | "strict";
+        };
+        ItemAvailabilityResponse: {
+            /** @description ID of the item */
+            readonly itemId: string;
+            /** @description The item's own study-mode setting after the update (null = inherit) */
+            readonly studyModeEnabled?: boolean | null;
+            /** @description The item's own strict-mode setting after the update (null = inherit) */
+            readonly strictModeEnabled?: boolean | null;
+        };
+        NoModeNodeResponse: {
+            /**
+             * @description Which level the node is
+             * @enum {string}
+             */
+            readonly level: "module" | "section" | "item";
+            /** @description ID of the module, section or item */
+            readonly id: string;
+            /** @description Its name */
+            readonly name: string;
+        };
+        NoModeAvailableDetails: {
+            /** @description The first 20 modules, sections and items that would be left in neither mode */
+            readonly nodes: components["schemas"]["NoModeNodeResponse"][];
+        };
+        NoModeAvailableErrorResponse: {
+            /** @description The error message */
+            readonly message: string;
+            /**
+             * @description Always NO_MODE_AVAILABLE
+             * @enum {string}
+             */
+            readonly name: "NO_MODE_AVAILABLE";
+            /** @description The nodes left without a mode */
+            readonly details: components["schemas"]["NoModeAvailableDetails"];
         };
         InviteIdParams: {
             /** @description Unique identifier for the invite */
@@ -11170,6 +11417,37 @@ export interface components {
             /** @description List of all question banks */
             questionBanks: components["schemas"]["QuestionBankRef"][];
         };
+        PracticeQuizParams: {
+            /** @description ID of the quiz */
+            quizId: string;
+        };
+        SubmitPracticeParams: {
+            /** @description ID of the quiz */
+            quizId: string;
+            /** @description ID of the practice attempt */
+            practiceId: string;
+        };
+        StartPracticeBody: {
+            /** @description ID of the course */
+            courseId: string;
+            /** @description ID of the course version */
+            versionId: string;
+        };
+        StartPracticeResponse: {
+            /** @description ID of the practice attempt (expires after 24 hours) */
+            practiceId: string;
+            /** @description The drawn questions without answers, exactly as a strict attempt draws them */
+            questionRenderViews: components["schemas"]["QuestionRenderView"][];
+            /** @description The quiz's details, including its show*AfterSubmission settings */
+            details: Record<string, never>;
+        };
+        SubmitPracticeBody: {
+            /** @description Answers for the practice attempt, as for a strict attempt */
+            answers?: components["schemas"]["QuestionAnswer"][];
+        };
+        PracticeAnswer: {
+            questionId: string;
+        };
         GetUserProgressParams: {
             /** @description Course ID to retrieve progress for */
             courseId: string;
@@ -11519,6 +11797,32 @@ export interface components {
             moduleId: string;
             /** @description Section containing the item */
             sectionId: string;
+        };
+        StudyQuizResultResponse: {
+            /** @description ID of the quiz */
+            readonly quizId: string;
+            /** @description Number of practice submissions */
+            readonly submissions: number;
+            /** @description Best practice score; left out when the quiz doesn't show the score after submission */
+            readonly bestScore?: number;
+            /** @description Latest practice score; left out like bestScore */
+            readonly latestScore?: number;
+            /** @description Maximum score; left out like bestScore */
+            readonly maxScore?: number;
+            /**
+             * Format: date-time
+             * @description First practice submission
+             */
+            readonly firstPracticedAt: string;
+            /**
+             * Format: date-time
+             * @description Latest practice submission
+             */
+            readonly lastPracticedAt: string;
+        };
+        StudyProgressResponse: {
+            /** @description The caller's study quiz results (practice only, never strict attempts) */
+            readonly quizResults: components["schemas"]["StudyQuizResultResponse"][];
         };
         ContentCountsValidator: {
             /**
@@ -14505,6 +14809,21 @@ export interface components {
         ShareLinkMessageResponse: {
             message: string;
         };
+        YouTubeVideoIdParams: {
+            /**
+             * @description 11-character YouTube video id
+             * @example QJNwK2uJyGs
+             */
+            videoId: string;
+        };
+        YouTubeCaptionCue: {
+            start: number;
+            end: number;
+            text: string;
+        };
+        YouTubeCaptionsResponse: {
+            cues: components["schemas"]["YouTubeCaptionCue"][];
+        };
         VersionScoped: {
             /** @description Course version the content is being prepared for */
             versionId: string;
@@ -16961,9 +17280,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StudyProgressResponse"];
+                };
+            };
+        };
+    };
+    "ProgressController.getStudyQuizResults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Study quiz results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyQuizResultResponse"][];
                 };
             };
         };
@@ -19098,6 +19438,60 @@ export interface operations {
             };
         };
     };
+    "CourseVersionController.updateCourseMode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        /** @description UpdateCourseModeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateCourseModeBody"];
+            };
+        };
+        responses: {
+            /** @description Course mode updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCourseModeResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Course version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseVersionNotFoundErrorResponse"];
+                };
+            };
+            /** @description NO_MODE_AVAILABLE: back to both would leave a module, section or item in neither mode */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoModeAvailableErrorResponse"];
+                };
+            };
+        };
+    };
     "CourseVersionController.getCourseVersionCohorts": {
         parameters: {
             query?: {
@@ -20065,6 +20459,61 @@ export interface operations {
             };
         };
     };
+    "ItemController.updateAvailability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        /** @description AvailabilityBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityBody"];
+            };
+        };
+        responses: {
+            /** @description Item availability updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemAvailabilityResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemNotFoundErrorResponse"];
+                };
+            };
+            /** @description NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoModeAvailableErrorResponse"];
+                };
+            };
+        };
+    };
     "ItemController.updateLock": {
         parameters: {
             query?: never;
@@ -20480,6 +20929,61 @@ export interface operations {
             };
         };
     };
+    "ModuleController.updateAvailability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                moduleId: string;
+            };
+            cookie?: never;
+        };
+        /** @description AvailabilityBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityBody"];
+            };
+        };
+        responses: {
+            /** @description Module availability updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleDataResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Module not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleNotFoundErrorResponse"];
+                };
+            };
+            /** @description NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoModeAvailableErrorResponse"];
+                };
+            };
+        };
+    };
     "ModuleController.updateLock": {
         parameters: {
             query?: never;
@@ -20754,6 +21258,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SectionNotFoundErrorResponse"];
+                };
+            };
+        };
+    };
+    "SectionController.updateAvailability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                versionId: string;
+                moduleId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        /** @description AvailabilityBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityBody"];
+            };
+        };
+        responses: {
+            /** @description Section availability updated successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionDataResponse"];
+                };
+            };
+            /** @description Bad Request Error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Section not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionNotFoundErrorResponse"];
+                };
+            };
+            /** @description NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoModeAvailableErrorResponse"];
                 };
             };
         };
@@ -23141,6 +23701,97 @@ export interface operations {
                 };
                 content: {
                     "text/html; charset=utf-8": unknown;
+                };
+            };
+        };
+    };
+    "PracticeController.start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quizId: string;
+            };
+            cookie?: never;
+        };
+        /** @description StartPracticeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartPracticeBody"];
+            };
+        };
+        responses: {
+            /** @description Practice attempt started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartPracticeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Quiz not found in this course version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttemptNotFoundErrorResponse"];
+                };
+            };
+        };
+    };
+    "PracticeController.submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quizId: string;
+                practiceId: string;
+            };
+            cookie?: never;
+        };
+        /** @description SubmitPracticeBody */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SubmitPracticeBody"];
+            };
+        };
+        responses: {
+            /** @description Practice attempt graded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitAttemptResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequestErrorResponse"];
+                };
+            };
+            /** @description Practice attempt not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttemptNotFoundErrorResponse"];
                 };
             };
         };
@@ -26144,6 +26795,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["YouTubeValidationResponse"];
+                };
+            };
+        };
+    };
+    "ShareLinkController.getYouTubeCaptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                videoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Parsed subtitle cues for a YouTube video */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeCaptionsResponse"];
                 };
             };
         };

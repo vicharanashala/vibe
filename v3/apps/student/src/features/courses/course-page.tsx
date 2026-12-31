@@ -12,8 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TrackBadge } from '@/features/learn/lesson-page';
 import { resolveContentLock, type ContentLockNode } from '@/features/content-lock/content-lock';
-import { hiddenInStudyMode, itemsForTrack, resolveStudyMode, type StudyModeNode } from '@/features/study-mode/study-mode';
-import { TRACKS, useCourseTrack, useFlatSyllabus, type FlatItem, type Track } from '@/features/learn/tracks';
+import { courseModeOf, itemsForTrack, type ModeNode } from '@/features/study-mode/study-mode';
+import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type FlatItem, type Track } from '@/features/learn/tracks';
 import { cn } from '@/lib/utils';
 
 import { CourseCover, ProgressBar, ProgressMeter, STRICT_PROGRESS_HINT, StudyProgressSummary, itemTypeMeta } from './course-ui';
@@ -76,12 +76,11 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
   const name = enrollment?.course.name ?? 'Course';
   const counts = Object.entries(version.data.itemCounts ?? {}).filter(([type, n]) => n && !(track === 'blue' && type === 'QUIZ'));
 
-  // Sections (and modules) with nothing but quizzes don't appear in study mode.
+  // Sections (and modules) whose lessons are all in neither mode aren't shown.
   const hiddenSections = new Set<string>();
   if (track === 'blue' && !syllabus.pending) {
-    const bySection = new Map<string, boolean>();
-    for (const item of syllabus.items) bySection.set(item.sectionId, (bySection.get(item.sectionId) ?? false) || !hiddenInStudyMode(item));
-    for (const [sectionId, hasStudyContent] of bySection) if (!hasStudyContent) hiddenSections.add(sectionId);
+    const listed = new Set(syllabusForTrack(version.data, syllabus.items, track).map((item) => item.sectionId));
+    for (const item of syllabus.items) if (!listed.has(item.sectionId)) hiddenSections.add(item.sectionId);
   }
   const shownModules = modules.filter((m) => !visibleInOrder(m.sections).length || visibleInOrder(m.sections).some((sec) => !hiddenSections.has(sec.sectionId)));
 
@@ -183,6 +182,7 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
                 courseId={courseId}
                 versionId={versionId}
                 track={track}
+                courseMode={courseModeOf(version.data)}
                 studied={studied}
                 currentPath={track === 'blue' ? (next ?? undefined) : path.data}
                 hiddenSections={hiddenSections}
@@ -237,6 +237,7 @@ function ModuleBlock({
   courseId,
   versionId,
   track,
+  courseMode,
   studied,
   currentPath,
   hiddenSections,
@@ -247,6 +248,7 @@ function ModuleBlock({
   courseId: string;
   versionId: string;
   track: Track;
+  courseMode: ReturnType<typeof courseModeOf>;
   studied: Set<string>;
   currentPath?: CurrentPath;
   /** Sections not shown in this track (study mode: sections with only quizzes). */
@@ -285,7 +287,7 @@ function ModuleBlock({
             studied={studied}
             moduleId={m.moduleId}
             sectionId={s.sectionId}
-            studyParents={{ module: m, section: s }}
+            studyParents={{ module: m, section: s, courseMode }}
             name={s.name}
             defaultOpen={containsCurrent ? currentPath?.section?.id === s.sectionId : index === 0}
             currentItemId={currentPath?.item?.id}
@@ -316,7 +318,7 @@ function SectionBlock({
   moduleId: string;
   sectionId: string;
   /** The section and module, for resolving each item's study-mode setting. */
-  studyParents: { module: StudyModeNode & ContentLockNode; section: StudyModeNode & ContentLockNode };
+  studyParents: { module: ModeNode & ContentLockNode; section: ModeNode & ContentLockNode; courseMode: ReturnType<typeof courseModeOf> };
   name: string;
   defaultOpen: boolean;
   currentItemId?: string;
@@ -324,7 +326,7 @@ function SectionBlock({
   const [open, setOpen] = useState(defaultOpen);
   useEffect(() => setOpen(defaultOpen), [defaultOpen]);
   const items = useSectionItems(versionId, moduleId, sectionId, open);
-  const list = itemsForTrack(visibleInOrder(items.data ?? []), track);
+  const list = itemsForTrack(visibleInOrder(items.data ?? []), track, studyParents);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="rounded-xl border border-border">
@@ -354,9 +356,7 @@ function SectionBlock({
             const isCurrent = item._id === currentItemId;
             // Study mode ignores linear order, but can't open quizzes or content
             // the instructor has made strict-only; those link to strict mode.
-            const strictOnly =
-              track === 'blue' &&
-              (item.type === 'QUIZ' || !resolveStudyMode(item, studyParents.section, studyParents.module).allowed);
+            const strictOnly = track === 'blue' && !item.availableHere;
             const locked = resolveContentLock(item, studyParents.section, studyParents.module).locked;
             const row = (
               <>
@@ -457,7 +457,7 @@ function TrackSwitcher({ track, onChange }: { track: Track; onChange: (t: Track)
 function studyContinueTarget(items: FlatItem[], quizId: string): CurrentPath | null {
   const at = items.findIndex((i) => i._id === quizId);
   if (at < 0) return null;
-  const pick = items.slice(at + 1).find((i) => !hiddenInStudyMode(i)) ?? [...items.slice(0, at)].reverse().find((i) => !hiddenInStudyMode(i));
+  const pick = items.slice(at + 1).find((i) => i.type !== 'QUIZ') ?? [...items.slice(0, at)].reverse().find((i) => i.type !== 'QUIZ');
   return pick
     ? {
         module: { id: pick.moduleId, name: '' },

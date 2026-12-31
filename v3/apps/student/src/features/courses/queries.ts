@@ -71,6 +71,8 @@ export interface CourseVersion {
   version: string;
   description?: string;
   versionStatus?: 'active' | 'archived';
+  /** Which modes the course is offered in; missing means both (see courseModeOf). */
+  courseMode?: 'both' | 'strict' | 'study';
   modules: CourseModule[];
   totalItems?: number;
   itemCounts?: Partial<Record<'VIDEO' | 'QUIZ' | 'BLOG' | 'PROJECT' | 'FEEDBACK', number>>;
@@ -92,6 +94,8 @@ export interface SectionItem {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the section. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported by the backend). */
+  noModeAvailable?: boolean;
 }
 
 export interface ProgressPercentage {

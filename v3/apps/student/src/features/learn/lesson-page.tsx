@@ -119,7 +119,7 @@ import {
   type LessonItem,
   type LessonRef,
 } from './queries';
-import { TRACKS, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
+import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
 import { usePrimaryTouch } from '@/hooks/use-primary-touch';
 import {
   contentLockRefusal,
@@ -127,7 +127,6 @@ import {
   type LockedLevel,
 } from '@/features/content-lock/content-lock';
 import {
-  itemsForTrack,
   studyModeLevel,
   studyModeRefusal,
   type StudyModeSource,
@@ -1457,8 +1456,9 @@ function BlueLesson({
   // It does record study views (not strict progress) for study progress.
   const onPlayingChange = useStudyViewRecorder(ref, item);
   const version = useCourseVersion(ref.versionId);
-  // Study mode's Previous/Next skip quizzes: they're taken in strict mode only.
-  const items = itemsForTrack(useFlatSyllabus(version.data).items, 'blue');
+  // Study mode's Previous/Next skip lessons that aren't available in study mode.
+  const syllabus = useFlatSyllabus(version.data);
+  const items = syllabusForTrack(version.data, syllabus.items, 'blue').filter((i) => i.availableHere);
   const index = items.findIndex((i) => i._id === ref.itemId);
   const prev = index > 0 ? items[index - 1] : undefined;
   const next = index >= 0 ? items[index + 1] : undefined;
