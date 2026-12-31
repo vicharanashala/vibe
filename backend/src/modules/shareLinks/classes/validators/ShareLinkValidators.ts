@@ -16,6 +16,7 @@ import {
   IsString,
   IsUrl,
   Length,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -419,4 +420,40 @@ export class ShareLinkMessageResponse {
   @Expose()
   @IsString()
   message: string;
+}
+
+export class YouTubeVideoIdParams {
+  @JSONSchema({
+    description: '11-character YouTube video id',
+    example: 'QJNwK2uJyGs',
+    type: 'string',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^[A-Za-z0-9_-]{11}$/)
+  videoId: string;
+}
+
+@Expose()
+export class YouTubeCaptionCue {
+  @Expose()
+  @IsNumber()
+  start: number;
+
+  @Expose()
+  @IsNumber()
+  end: number;
+
+  @Expose()
+  @IsString()
+  text: string;
+}
+
+@Expose()
+export class YouTubeCaptionsResponse {
+  @Expose()
+  @IsArray()
+  @ValidateNested({each: true})
+  @Type(() => YouTubeCaptionCue)
+  cues: YouTubeCaptionCue[];
 }

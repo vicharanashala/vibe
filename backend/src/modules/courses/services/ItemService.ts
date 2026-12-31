@@ -1,3 +1,9 @@
+import {
+  parseFeedbackFields,
+  summarizeAnswers,
+} from '#courses/utils/feedbackFormFields.js';
+import {StudyModeError} from '#courses/errors/StudyModeError.js';
+import {ContentLockService} from './ContentLockService.js';
 import { injectable, inject } from 'inversify';
 import { ClientSession, ObjectId } from 'mongodb';
 import {
@@ -46,6 +52,11 @@ import {
   ProgressRepository,
   QuestionType,
   resolveProctoringDetectors,
+  resolveStudyMode,
+  IResolvedStudyMode,
+  resolveStrictMode,
+  IResolvedStrictMode,
+  IModule,
 } from '#root/shared/index.js';
 import { USERS_TYPES } from '#root/modules/users/types.js';
 import { ProgressService } from '#root/modules/users/services/ProgressService.js';
@@ -96,6 +107,8 @@ export class ItemService extends BaseService {
     private readonly courseSettingService: CourseSettingService,
     @inject(SETTING_TYPES.TimeSlotService)
     private readonly timeSlotService: TimeSlotService,
+    @inject(COURSES_TYPES.ContentLockService)
+    private readonly contentLockService: ContentLockService,
   ) {
     super(database);
   }
@@ -557,6 +570,41 @@ export class ItemService extends BaseService {
     return previousItemCompleted;
   }
 
+  /**
+   * Effective study-mode value for an item: its own ItemsGroup-ref setting,
+   * then its section's, then its module's (see resolveStudyMode). Allowed
+   * when the item can't be placed in the version, as with nothing set.
+   */
+  private async _resolveItemModes(
+    courseVersion: {modules?: Module[] | IModule[]} | null | undefined,
+    moduleId: string | undefined,
+    sectionId: string | undefined,
+    itemId: string,
+  ): Promise<{studyMode: IResolvedStudyMode; strictMode: IResolvedStrictMode}> {
+    const module = courseVersion?.modules?.find(
+      m => m.moduleId?.toString() === moduleId,
+    );
+    const section = module?.sections?.find(
+      sec => sec.sectionId?.toString() === sectionId,
+    );
+    const itemsGroup = section?.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(section.itemsGroupId.toString())
+      : null;
+    const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
+    return {
+      studyMode: resolveStudyMode(ref, section, module),
+      strictMode: resolveStrictMode(ref, section, module),
+    };
+  }
+
+  /**
+   * `mode: 'study'` is a study-mode read (spec backend/study-mode): for a
+   * student it refuses quizzes and items whose study mode resolves to
+   * disallowed, and otherwise returns the item without the linear-progression
+   * check and without moving the student's progress pointer. Without it the
+   * read behaves exactly as before. Either way the response carries the
+   * item's effective `studyMode`.
+   */
   public async readItem(
     userId: string,
     versionId: string,
@@ -564,7 +612,8 @@ export class ItemService extends BaseService {
     courseId?: string,
     moduleId?: string,
     sectionId?: string,
-    cohortId?: string
+    cohortId?: string,
+    mode?: 'study',
   ) {
     
 
@@ -602,9 +651,17 @@ export class ItemService extends BaseService {
 
     // Non-students do not require progress checks
     if (enrollment.role !== 'STUDENT') {
+      const {studyMode, strictMode} = await this._resolveItemModes(
+        await this.courseRepo.readVersion(versionId),
+        moduleId,
+        sectionId,
+        itemId,
+      );
       return {
         ...item,
         _id: item._id.toString(),
+        studyMode,
+        strictMode,
       };
     }
 
@@ -635,6 +692,11 @@ export class ItemService extends BaseService {
     if(versionStatus==="archived"){
         throw new ForbiddenError("This course version is inactive, you can't access items");
     }
+
+    // An instructor's lock closes the lesson in strict and study mode, even if
+    // the student finished it, so it comes before both of those rule sets. A
+    // refused read moves nothing: the progress pointer only changes further down.
+    await this.contentLockService.assertOpenForUser(userId, itemId);
 
     // Student-specific checks (parallelized)
     const [
@@ -679,12 +741,62 @@ export class ItemService extends BaseService {
 
     // If linear progression is NOT enabled, allow normally
 
-    const response = (isAlreadyWatched = isItemAlreadyCompleted) => ({
+    const {studyMode, strictMode} = await this._resolveItemModes(
+      courseVersion,
+      moduleId,
+      sectionId,
+      itemId,
+    );
+
+    // A failed quiz in a linear course sends the student back to the video
+    // before it, and they must watch it again before retaking the quiz
+    // (ProgressService.isRewatchOfCurrentVideo). Reporting it as not watched
+    // makes both web apps track that rewatch like a first viewing.
+    const requiredRewatch =
+      mode !== 'study' &&
+      strictMode.enabled &&
+      linearProgressionEnabled &&
+      isItemAlreadyCompleted &&
+      item.type === ItemType.VIDEO &&
+      !currentUserProgress?.completed &&
+      currentUserProgress?.currentItem?.toString() === itemId;
+
+    const response = (
+      isAlreadyWatched = isItemAlreadyCompleted && !requiredRewatch,
+    ) => ({
       ...item,
       _id: item._id.toString(),
       isAlreadyWatched,
       proctoringDetectors: resolvedProctoringDetectors,
+      studyMode,
+      strictMode,
     });
+
+    // Study mode: free viewing that never touches progress. Checked before
+    // the linear-progression block, which a study read skips entirely --
+    // including its progress-pointer update below.
+    if (mode === 'study') {
+      if (item.type === ItemType.QUIZ) {
+        throw new StudyModeError(
+          'STUDY_MODE_QUIZ',
+          'Quizzes can only be taken in strict mode on a computer.',
+        );
+      }
+      if (!studyMode.allowed) {
+        throw new StudyModeError(
+          'STUDY_MODE_DISABLED',
+          `The instructor has disabled study mode for this ${studyMode.source}.`,
+          studyMode.source,
+        );
+      }
+      return response();
+    }
+
+    // Items removed from strict mode are open for exploration without linear
+    // gating and without triggering strict-mode progress tracking.
+    if (!strictMode.enabled) {
+      return response(true);
+    }
 
     // If linear progression is disabled, allow immediately
     if (!linearProgressionEnabled) return response();
@@ -1104,47 +1216,246 @@ export class ItemService extends BaseService {
     });
   }
 
-  public async exportFeedbackSubmissions(courseId: string, itemId: string) {
-    return await this._withTransaction(async (session: ClientSession) => {
-      console.log('USING LABEL EXPORT');
-
-      const submissions = await this.feedbackRepo.getAllSubmissionsWithLabels(
-        itemId,
-        courseId,
-      );
-
-      return submissions.map(sub => {
-        const details = sub.details || {};
-        const previousItem = sub.previousItem || {};
-        const { Name, Email, ...otherDetails } = details;
-
-        return {
-          'Username': Name || 'Anonymous',
-          'Email': Email || 'N/A',
-          'Item Type': sub.previousItemType || 'FEEDBACK',
-          'Item Name': previousItem.name || 'N/A',
-          'Submitted At': sub.createdAt ? new Date(sub.createdAt).toLocaleString() : 'N/A',
-          ...otherDetails
-        };
-      });
-    });
-  }
-
   public async getFeedbackSubmissions(
     courseId: string,
     itemId: string,
     search: string,
     page: number,
     limit: number,
+    options: {
+      userId?: string;
+      cohortIds?: string[];
+      history?: 'latest' | 'all';
+    } = {},
   ) {
-    return await this._withTransaction(async (session: ClientSession) => {
-      return await this.feedbackRepo.getFeedbackSubmissionById(
-        itemId,
-        courseId,
-        search,
-        page,
-        limit,
+    return await this.feedbackRepo.getFeedbackSubmissionById(
+      itemId,
+      courseId,
+      search,
+      page,
+      limit,
+      options,
+    );
+  }
+
+  /** The course version an item belongs to (for permission checks), or 404. */
+  public async findItemVersionId(itemId: string): Promise<string> {
+    const group = await this.itemRepo.findItemsGroupByItemId(itemId);
+    const place = group
+      ? await this.courseRepo.getItemGroupInfo(group._id)
+      : null;
+    if (!place) throw new NotFoundError('Item not found');
+    return place.courseVersionId.toString();
+  }
+
+  /** Counts, averages and latest texts over each student's current answer. */
+  public async getFeedbackSummary(
+    courseId: string,
+    itemId: string,
+    cohortIds?: string[],
+  ) {
+    const [form, answers] = await Promise.all([
+      this.feedbackRepo.getFormById(itemId),
+      this.feedbackRepo.getCurrentAnswerDetails(itemId, courseId, cohortIds),
+    ]);
+    if (!form) throw new NotFoundError('Feedback form not found');
+    const fields = parseFeedbackFields(
+      (form as any).details?.jsonSchema,
+      (form as any).details?.uiSchema,
+    );
+    return {
+      total: answers.length,
+      questions: summarizeAnswers(fields, answers),
+    };
+  }
+
+  /**
+   * Sets or clears this item's own study-mode setting (`null` = inherit from
+   * its section/module). Stored on the item's ItemsGroup ref, like isHidden,
+   * so section item lists carry it without loading every item document.
+   */
+  public async updateItemStudyMode(
+    versionId: string,
+    itemId: string,
+    studyModeEnabled: boolean | null,
+  ): Promise<{itemId: string; studyModeEnabled: boolean | null}> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
       );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+        itemId,
+        session,
+      );
+      const version = itemsGroup
+        ? await this.courseRepo.readVersion(versionId, session)
+        : null;
+      // The item's group must belong to a section of this version, so an id
+      // from another course can't be edited through this one's permissions.
+      const inVersion = version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === itemsGroup._id?.toString(),
+        ),
+      );
+      const ref = inVersion
+        ? itemsGroup.items.find(i => i._id?.toString() === itemId)
+        : undefined;
+      if (!ref) {
+        throw new NotFoundError(
+          `Item ${itemId} not found in version ${versionId}.`,
+        );
+      }
+
+      if (studyModeEnabled === null) {
+        delete ref.studyModeEnabled;
+      } else {
+        ref.studyModeEnabled = studyModeEnabled;
+      }
+      await this.itemRepo.updateItemsGroup(
+        itemsGroup._id.toString(),
+        itemsGroup,
+        session,
+      );
+      return {itemId, studyModeEnabled};
+    });
+  }
+
+  /**
+   * Sets or clears this item's own strict-mode setting (`null` = inherit from
+   * its section/module). Stored on the item's ItemsGroup ref, like isHidden.
+   * Updates version item counts and enrolled students' strict progress.
+   */
+  public async updateItemStrictMode(
+    versionId: string,
+    itemId: string,
+    strictModeEnabled: boolean | null,
+  ): Promise<{itemId: string; strictModeEnabled: boolean | null}> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+        itemId,
+        session,
+      );
+      const version = itemsGroup
+        ? await this.courseRepo.readVersion(versionId, session)
+        : null;
+      const inVersion = version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === itemsGroup._id?.toString(),
+        ),
+      );
+      const ref = inVersion
+        ? itemsGroup.items.find(i => i._id?.toString() === itemId)
+        : undefined;
+      if (!ref || !version) {
+        throw new NotFoundError(
+          `Item ${itemId} not found in version ${versionId}.`,
+        );
+      }
+
+      if (strictModeEnabled === null) {
+        delete ref.strictModeEnabled;
+      } else {
+        ref.strictModeEnabled = strictModeEnabled;
+      }
+      await this.itemRepo.updateItemsGroup(
+        itemsGroup._id.toString(),
+        itemsGroup,
+        session,
+      );
+
+      const {totalItems, itemCounts} =
+        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+      version.totalItems = totalItems;
+      version.itemCounts = itemCounts;
+      version.updatedAt = new Date();
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const courseId = version.courseId.toString();
+      const enrollments = await this.enrollmentRepo.getByCourseVersion(
+        courseId,
+        versionId,
+        session,
+      );
+      await this.progressService.recomputeStrictEnrollmentProgress(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+
+      return {itemId, strictModeEnabled};
+    });
+  }
+
+  /**
+   * Sets or clears this item's lock setting (`null` = inherit from its section
+   * and module). Stored on the item's ItemsGroup ref, like isHidden.
+   */
+  public async updateItemLock(
+    versionId: string,
+    itemId: string,
+    isLocked: boolean | null,
+  ): Promise<{itemId: string; isLocked: boolean | null}> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+        itemId,
+        session,
+      );
+      const version = itemsGroup
+        ? await this.courseRepo.readVersion(versionId, session)
+        : null;
+      // The item's group must belong to a section of this version, so an id
+      // from another course can't be edited through this one's permissions.
+      const inVersion = version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === itemsGroup._id?.toString(),
+        ),
+      );
+      const ref = inVersion
+        ? itemsGroup.items.find(i => i._id?.toString() === itemId)
+        : undefined;
+      if (!ref) {
+        throw new NotFoundError(
+          `Item ${itemId} not found in version ${versionId}.`,
+        );
+      }
+
+      if (isLocked === null) {
+        delete ref.isLocked;
+      } else {
+        ref.isLocked = isLocked;
+      }
+      await this.itemRepo.updateItemsGroup(
+        itemsGroup._id.toString(),
+        itemsGroup,
+        session,
+      );
+      return {itemId, isLocked};
     });
   }
 

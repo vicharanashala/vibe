@@ -15,6 +15,7 @@ import {
   IBlogDetails,
   IFeedBackFormDetails,
   IReflectionDetails,
+  ICaseStudyDetails,
   IDetectorSettings,
 } from '#root/shared/interfaces/models.js';
 
@@ -220,6 +221,53 @@ class ReflectionItem {
   }
 }
 
+/**
+ * A peer-reviewed case study placed in a section like any other item, so it
+ * inherits progression, completion and navigation. Holds the case body and the
+ * per-item review-rule knobs; responses and comparisons live in the
+ * caseStudies module.
+ */
+class CaseStudyItem {
+  @Expose()
+  @Transform(ObjectIdToString.transformer, { toPlainOnly: true })
+  @Transform(StringToObjectId.transformer, { toClassOnly: true })
+  _id?: ID;
+
+  @Expose()
+  name: string;
+
+  @Expose()
+  description: string;
+
+  @Expose()
+  isOptional: boolean;
+
+  // See QuizItem.proctoringDetectors for why this has no default value.
+  @Expose()
+  proctoringDetectors?: IDetectorSettings[] | null;
+
+  @Expose()
+  type: ItemType = ItemType.CASE_STUDY;
+
+  @Expose()
+  details: ICaseStudyDetails;
+
+  constructor(
+    name: string,
+    description: string,
+    _id: ID,
+    details?: ICaseStudyDetails,
+    isOptional: boolean = false,
+  ) {
+    this._id = _id;
+    this.type = ItemType.CASE_STUDY;
+    this.name = name;
+    this.isOptional = isOptional;
+    this.description = description;
+    this.details = details ?? {};
+  }
+}
+
 class FeedBackFormItem {
   @Expose()
   @Transform(ObjectIdToString.transformer, { toPlainOnly: true })
@@ -279,11 +327,12 @@ class FeedbackSubmissionItem {
   @Expose()
   courseVersionId: ID;
 
+  /** The lesson the form is about; null for a form that is first in its section. */
   @Expose()
-  previousItemId: ID;
+  previousItemId: ID | null;
 
   @Expose()
-  previousItemType: ItemType;
+  previousItemType: ItemType | null;
 
   @Expose()
   feedbackFormId: ID;
@@ -302,6 +351,21 @@ class FeedbackSubmissionItem {
 
   @Expose()
   cohortId?: ID;
+
+  /**
+   * False once the student sent a newer answer to the same form. Missing on
+   * submissions from before this flag existed: readers treat the latest
+   * submission per student and form as the current one.
+   */
+  @Expose()
+  isCurrent?: boolean;
+
+  /** The mode the student answered in. Missing on older submissions, which were all strict. */
+  @Expose()
+  mode?: 'strict' | 'study';
+
+  @Expose()
+  replacedAt?: Date;
 
   constructor(
     userId: string,
@@ -465,6 +529,14 @@ class ItemBase {
             itemBody.reflectionDetails,
           );
           break;
+        case ItemType.CASE_STUDY:
+          this.itemDetails = new CaseStudyItem(
+            itemBody.name,
+            itemBody.description,
+            this.itemId,
+            itemBody.caseStudyDetails,
+          );
+          break;
         default:
           break;
       }
@@ -498,6 +570,22 @@ class ItemRef {
 
   @Expose()
   isHidden?: boolean;
+
+  // The item's own study-mode setting. Lives on the ref (like isHidden) so
+  // section item lists carry it. Absent/null means "inherit" — see
+  // resolveStudyMode in shared/interfaces/models.ts.
+  @Expose()
+  studyModeEnabled?: boolean | null;
+
+  // The item's own strict-mode setting, on the ref for the same reason. Absent/null
+  // means "inherit" — see resolveStrictMode in shared/interfaces/models.ts.
+  @Expose()
+  strictModeEnabled?: boolean | null;
+
+  // The item's own lock setting, on the ref for the same reason. Absent/null
+  // means "inherit" — see resolveContentLock in shared/interfaces/models.ts.
+  @Expose()
+  isLocked?: boolean | null;
 
   @Expose()
   name: string;
@@ -563,4 +651,5 @@ export {
   FeedBackFormItem,
   FeedbackSubmissionItem,
   ReflectionItem,
+  CaseStudyItem,
 };

@@ -4,3 +4,6 @@ export * from './ModuleValidators.js';
 export * from './SectionValidators.js';
 export * from './ItemValidators.js';
 export * from './CourseTransferValidators.js';
+export * from './StudyModeValidators.js';
+export * from './StrictModeValidators.js';
+export * from './ContentLockValidators.js';

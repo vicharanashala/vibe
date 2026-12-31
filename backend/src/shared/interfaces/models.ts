@@ -90,6 +90,12 @@ export interface IModule {
   // Absent/null means "inherit the course's universal proctoring detector
   // list" — see resolveProctoringDetectors below.
   proctoringDetectors?: IDetectorSettings[] | null;
+  // Absent/null means "inherit" — see resolveStudyMode below.
+  studyModeEnabled?: boolean | null;
+  // Absent/null means "inherit" (counts in strict mode) — see resolveStrictMode below.
+  strictModeEnabled?: boolean | null;
+  // Absent/null means "inherit" — see resolveContentLock below.
+  isLocked?: boolean | null;
   sections: ISection[];
   isDeleted?: boolean;
   deletedAt?: Date;
@@ -103,6 +109,12 @@ export interface ISection {
   description: string;
   order: string;
   isHidden: boolean;
+  // Absent/null means "inherit from the module" — see resolveStudyMode below.
+  studyModeEnabled?: boolean | null;
+  // Absent/null means "inherit from the module" — see resolveStrictMode below.
+  strictModeEnabled?: boolean | null;
+  // Absent/null means "inherit from the module" — see resolveContentLock below.
+  isLocked?: boolean | null;
   itemsGroupId?: ID;
   isDeleted?: boolean;
   deletedAt?: Date;
@@ -325,6 +337,7 @@ export enum ItemType {
   PROJECT = 'PROJECT',
   FEEDBACK = 'FEEDBACK',
   REFLECTION = 'REFLECTION',
+  CASE_STUDY = 'CASE_STUDY',
 }
 
 export interface IBaseItem {
@@ -395,6 +408,111 @@ export function resolveProctoringDetectors(
     return courseModule.proctoringDetectors;
   }
   return courseSettings?.settings?.proctors?.detectors ?? [];
+}
+
+/** Which level of the course an item's effective study-mode value came from. */
+export type StudyModeSource = 'item' | 'section' | 'module' | 'default';
+
+export interface IResolvedStudyMode {
+  allowed: boolean;
+  source: StudyModeSource;
+}
+
+type StudyModeNode = {studyModeEnabled?: boolean | null} | undefined | null;
+
+/**
+ * Resolve whether study mode is allowed for an item, given the item's own
+ * setting (stored on its ItemsGroup ref, like isHidden), its section's and
+ * its module's.
+ *
+ * Most specific wins: item > section > module. With nothing set anywhere,
+ * study mode is allowed (`source: 'default'`), so every course created before
+ * this setting existed stays fully open to study mode.
+ *
+ * Uses `!= null` for the same reason as resolveProctoringDetectors: a field
+ * that was never set reads back from MongoDB as `null`.
+ */
+export function resolveStudyMode(
+  item: StudyModeNode,
+  section: StudyModeNode,
+  courseModule: StudyModeNode,
+): IResolvedStudyMode {
+  if (item?.studyModeEnabled != null) {
+    return {allowed: item.studyModeEnabled, source: 'item'};
+  }
+  if (section?.studyModeEnabled != null) {
+    return {allowed: section.studyModeEnabled, source: 'section'};
+  }
+  if (courseModule?.studyModeEnabled != null) {
+    return {allowed: courseModule.studyModeEnabled, source: 'module'};
+  }
+  return {allowed: true, source: 'default'};
+}
+
+export type StrictModeSource = 'item' | 'section' | 'module' | 'default';
+
+export interface IResolvedStrictMode {
+  enabled: boolean;
+  source: StrictModeSource;
+}
+
+type StrictModeNode = {strictModeEnabled?: boolean | null} | undefined | null;
+
+/**
+ * Resolve whether an item is included in strict mode (and its progress),
+ * given the item's own setting (stored on its ItemsGroup ref, like isHidden),
+ * its section's and its module's.
+ *
+ * Most specific wins: item > section > module. With nothing set anywhere,
+ * strict mode is enabled (`source: 'default'`), preserving existing behavior
+ * unless the instructor explicitly removes an item/section/module from strict mode.
+ */
+export function resolveStrictMode(
+  item: StrictModeNode,
+  section: StrictModeNode,
+  courseModule: StrictModeNode,
+): IResolvedStrictMode {
+  if (item?.strictModeEnabled != null) {
+    return {enabled: item.strictModeEnabled, source: 'item'};
+  }
+  if (section?.strictModeEnabled != null) {
+    return {enabled: section.strictModeEnabled, source: 'section'};
+  }
+  if (courseModule?.strictModeEnabled != null) {
+    return {enabled: courseModule.strictModeEnabled, source: 'module'};
+  }
+  return {enabled: true, source: 'default'};
+}
+
+export type ContentLockSource = 'item' | 'section' | 'module' | 'default';
+
+export interface IResolvedContentLock {
+  locked: boolean;
+  source: ContentLockSource;
+}
+
+type ContentLockNode = {isLocked?: boolean | null} | undefined | null;
+
+/**
+ * Resolve whether an item is locked for students, given the item's own setting
+ * (stored on its ItemsGroup ref, like isHidden), its section's and its
+ * module's. Most specific wins: item > section > module, so one lesson can stay
+ * open inside a locked module. With nothing set the item is open, so all
+ * content created before this setting stays open.
+ */
+export function resolveContentLock(
+  item: ContentLockNode,
+  section: ContentLockNode,
+  courseModule: ContentLockNode,
+): IResolvedContentLock {
+  if (item?.isLocked != null) return {locked: item.isLocked, source: 'item'};
+  if (section?.isLocked != null) {
+    return {locked: section.isLocked, source: 'section'};
+  }
+  if (courseModule?.isLocked != null) {
+    return {locked: courseModule.isLocked, source: 'module'};
+  }
+  return {locked: false, source: 'default'};
 }
 
 /**
@@ -497,6 +615,17 @@ export interface IReflectionDetails {
   requiredReviewsToUnlock?: number;
   /** Reviews needed before an average is shown at all. Defaults to 3. */
   minReviewsToReveal?: number;
+}
+
+export interface ICaseStudyDetails {
+  /** The case scenario/prompt shown to the learner (markdown). */
+  bodyMarkdown?: string;
+  /** Wins a response needs before it leaves the review pool (1-25). Defaults to 7. */
+  reviewsRequired?: number;
+  /** Comparisons each learner must judge (1-25). Defaults to 7. */
+  picksRequired?: number;
+  /** Consecutive losses before the author is prompted to revise (0-25, 0 disables). Defaults to 3. */
+  weakStreakThreshold?: number;
 }
 
 export interface IFeedBackFormDetails {
@@ -668,6 +797,7 @@ export interface ICohortSettings {
   cohortId: string | ObjectId;
   registrationsAutoApproved: boolean;
   autoapproval_emails: string[];
+  autoApprovalMode?: 'EVERYONE' | 'LIST' | null;
 }
 
 export interface IUserActivityEvent {
@@ -873,11 +1003,16 @@ export interface ISettings {
   proctors: IProctoringSettings;
   linearProgressionEnabled: boolean;
   seekForwardEnabled: boolean;
+  /** Students may send feedback forms in study mode (phones use study mode). Default true. */
+  studyModeFeedback?: boolean;
   hpSystem?: boolean;
   isPublic?: boolean;
   baseHp?: number;
   randomizeItems?: boolean;
   crowdsourcedQuestionSubmissionEnabled?: boolean;
+  caseStudiesEnabled?: boolean;
+  caseStudyStrictUnlockEnabled?: boolean;
+  caseStudyWeakStreakThreshold?: number;
   // registration_settings?: IRegistrationSettings[];
   registration?: {
     jsonSchema?: any;
@@ -885,6 +1020,7 @@ export interface ISettings {
     isActive?: boolean;
     registrationsAutoApproved?: boolean;
     autoapproval_emails?: string[];
+    autoApprovalMode?: 'EVERYONE' | 'LIST' | null;
     cohortSettings?: ObjectId[];
   };
   timeslots?: {

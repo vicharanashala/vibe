@@ -1,10 +1,11 @@
-import { Item, ItemsGroup } from '#courses/classes/transformers/Item.js';
-import { COURSES_TYPES } from '#courses/types.js';
-import { BaseService } from '#root/shared/classes/BaseService.js';
-import { ICourseRepository } from '#root/shared/database/interfaces/ICourseRepository.js';
-import { IItemRepository } from '#root/shared/database/interfaces/IItemRepository.js';
-import { IUserRepository } from '#root/shared/database/interfaces/IUserRepository.js';
-import { MongoDatabase } from '#root/shared/database/providers/mongo/MongoDatabase.js';
+import {Item, ItemsGroup} from '#courses/classes/transformers/Item.js';
+import {COURSES_TYPES} from '#courses/types.js';
+import {ContentLockService} from '#courses/services/ContentLockService.js';
+import {BaseService} from '#root/shared/classes/BaseService.js';
+import {ICourseRepository} from '#root/shared/database/interfaces/ICourseRepository.js';
+import {IItemRepository} from '#root/shared/database/interfaces/IItemRepository.js';
+import {IUserRepository} from '#root/shared/database/interfaces/IUserRepository.js';
+import {MongoDatabase} from '#root/shared/database/providers/mongo/MongoDatabase.js';
 import {
   ICourseVersion,
   IWatchTime,
@@ -14,6 +15,7 @@ import {
   ICurrentProgressPath,
   IEnrollment,
   EnrollmentRole,
+  resolveStrictMode,
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { ProgressRepository } from '#shared/database/providers/mongo/repositories/ProgressRepository.js';
@@ -51,7 +53,32 @@ import { getContainer } from '#root/bootstrap/loadModules.js';
 import { NOTIFICATIONS_TYPES } from '#root/modules/notifications/types.js';
 import type { InviteService } from '#root/modules/notifications/services/InviteService.js';
 import type { InviteRepository } from '#shared/database/providers/mongo/repositories/InviteRepository.js';
+import {
+  NoAuthLeaderboard,
+  NoAuthLeaderboardCache,
+  NoAuthLeaderboardRow,
+} from './NoAuthLeaderboardCache.js';
+import { isGuruSetuProgressCourse } from '#root/modules/users/constants.js';
 
+// Public-leaderboard timestamps, e.g. "11/09/2026, 03:35:09 pm". One shared
+// formatter: identical output to Date#toLocaleString with these options, but
+// creating a formatter per call cost about a second per 20,000 dates.
+const IST_DATE_TIME = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
+// Kept distinct from isGuruSetuProgressCourse: this is specifically about the
+// Gurusetu FDP course's own linearProgressionEnabled=false setting (see the
+// startItem usage below), not about which courses use the feedback-only
+// progress formula. Does not need to extend to other Guru-Setu-progress
+// courses that have linear progression enabled.
 const GURU_SETU_COURSE_ID = '6981df886e100cfe04f9c4ad';
 const GURU_SETU_VERSION_ID = '6981df886e100cfe04f9c4ae';
 
@@ -123,15 +150,15 @@ class ProgressService extends BaseService {
 
     @inject(GLOBAL_TYPES.Database)
     private readonly database: MongoDatabase, // inject the database provider
+
+    @inject(COURSES_TYPES.ContentLockService)
+    private readonly contentLockService: ContentLockService,
   ) {
     super(database);
   }
 
   private isGuruSetu(courseId: string, versionId: string): boolean {
-    return (
-      courseId?.toString() === GURU_SETU_COURSE_ID &&
-      versionId?.toString() === GURU_SETU_VERSION_ID
-    );
+    return isGuruSetuProgressCourse(courseId, versionId);
   }
 
   /**
@@ -143,11 +170,11 @@ class ProgressService extends BaseService {
   private guruSetuProgressFrom(
     feedbackFormIds: string[],
     submittedFormIds: Set<string>,
-  ): { percentCompleted: number; completedItemsCount: number } {
+  ): { percentCompleted: number; completedItemsCount: number; totalFeedbackItems: number } {
     const totalFeedbackItems = feedbackFormIds.length;
 
     if (totalFeedbackItems === 0) {
-      return { percentCompleted: 0, completedItemsCount: 0 };
+      return { percentCompleted: 0, completedItemsCount: 0, totalFeedbackItems: 0 };
     }
 
     const completedCount = feedbackFormIds.filter(id =>
@@ -161,17 +188,18 @@ class ProgressService extends BaseService {
     return {
       percentCompleted,
       completedItemsCount: completedCount,
+      totalFeedbackItems,
     };
   }
 
   public async calculateGuruSetuProgress(
     userId: string,
     courseVersionId: string,
-  ): Promise<{ percentCompleted: number; completedItemsCount: number }> {
+  ): Promise<{ percentCompleted: number; completedItemsCount: number; totalFeedbackItems: number }> {
     const feedbackItems = await this.itemRepo.getFeedbackItems(courseVersionId);
 
     if (feedbackItems.length === 0) {
-      return { percentCompleted: 0, completedItemsCount: 0 };
+      return { percentCompleted: 0, completedItemsCount: 0, totalFeedbackItems: 0 };
     }
 
     const feedbackSubmissions = await this.feedbackRepository.getAllByUserAndVersionId(
@@ -524,7 +552,7 @@ class ProgressService extends BaseService {
     let totalCompletedItemsCount = 0;
 
     // Guru Setu Progress Override
-    if (courseId?.toString() === GURU_SETU_COURSE_ID && courseVersionId?.toString() === GURU_SETU_VERSION_ID) {
+    if (isGuruSetuProgressCourse(courseId, courseVersionId)) {
       const guruProgress = await this.calculateGuruSetuProgress(userId, courseVersionId);
       percentCompleted = guruProgress.percentCompleted;
       totalCompletedItemsCount = guruProgress.completedItemsCount;
@@ -661,6 +689,68 @@ class ProgressService extends BaseService {
     return this.enrollmentRepo.bulkUpdateEnrollments(bulkOps, session);
   }
 
+  /**
+   * Recomputes both completedItemsCount and percentCompleted for every
+   * enrollment in a course version (used when strict-mode membership changes
+   * so previously completed items removed from or restored to strict mode are
+   * reflected immediately).
+   */
+  async recomputeStrictEnrollmentProgress(
+    enrollments: any[],
+    courseId: string,
+    versionId: string,
+    totalItems: number,
+    session?: ClientSession,
+  ) {
+    if (enrollments.length === 0) return null;
+
+    if (this.isGuruSetu(courseId, versionId)) {
+      return this.updateEnrollmentProgressPercentBulk(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+    }
+
+    const bulkOps = await Promise.all(
+      enrollments.map(async enrollment => {
+        const userId = enrollment.userId?.toString();
+        const cohort = enrollment.cohortId?.toString();
+        const completedItems = await this.progressRepository.getCompletedItems(
+          userId,
+          courseId,
+          versionId,
+          cohort,
+          session,
+        );
+        const completedItemsCount = new Set(completedItems).size;
+        const percentCompleted = Math.min(
+          100,
+          this._calculateProgress(totalItems, completedItemsCount),
+        );
+
+        return {
+          updateOne: {
+            filter: {
+              _id: new ObjectId(enrollment._id),
+            },
+            update: {
+              $set: {
+                completedItemsCount,
+                percentCompleted,
+                updatedAt: new Date(),
+              },
+            },
+          },
+        };
+      }),
+    );
+
+    return this.enrollmentRepo.bulkUpdateEnrollments(bulkOps, session);
+  }
+
   // Helper to calculate progress based on completed items
   private _calculateProgress(
     totalItems: number,
@@ -750,6 +840,16 @@ class ProgressService extends BaseService {
     // bypass beyond what already governs access to the item.
     if (progress.currentItem.toString() !== itemId) {
       const courseVersion = await this.courseRepo.readVersion(courseVersionId);
+      if (
+        !(await this.isItemStrictModeEnabled(
+          courseVersion,
+          moduleId,
+          sectionId,
+          itemId,
+        ))
+      ) {
+        return;
+      }
       const previousItem = await this.getPreviousItemInSequence(
         courseVersion,
         moduleId,
@@ -859,6 +959,24 @@ class ProgressService extends BaseService {
     );
   }
 
+  private async isItemStrictModeEnabled(
+    courseVersion: ICourseVersion | null | undefined,
+    moduleId: string,
+    sectionId: string,
+    itemId: string,
+  ): Promise<boolean> {
+    const mod = courseVersion?.modules?.find(
+      m => m.moduleId?.toString() === moduleId,
+    );
+    const sec = mod?.sections?.find(s => s.sectionId?.toString() === sectionId);
+    const itemsGroup =
+      sec?.itemsGroupId && this.itemRepo?.readItemsGroup
+        ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
+        : null;
+    const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
+    return resolveStrictMode(ref, sec, mod).enabled;
+  }
+
   public async getNextItemInSequence(
     courseVersion: ICourseVersion,
     moduleId: string,
@@ -870,126 +988,84 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    let isLastItem = false;
-    let isLastSection = false;
-    let isLastModule = false;
-
-    // Check if the moduleId is the last module in the course
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
-      a.order.localeCompare(b.order),
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
-    const lastModule = sortedModules[sortedModules.length - 1].moduleId;
-    if (lastModule?.toString() === moduleId) {
-      isLastModule = true;
-    }
-
-    // Check if the sectionId is the last section in the module
-    const sortedSections = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.sort((a, b) => a.order.localeCompare(b.order));
-    const lastSection = sortedSections?.[sortedSections.length - 1].sectionId;
-    if (lastSection?.toString() === sectionId) {
-      isLastSection = true;
-    }
-
-    // Check if the itemId is the last item in the section
-    const itemsGroupId = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.find(
-        section => section.sectionId?.toString() === sectionId,
-      )?.itemsGroupId;
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      itemsGroupId?.toString(),
+    const modIndex = sortedModules.findIndex(
+      m => m.moduleId?.toString() === moduleId,
     );
-    if (itemsGroup && itemsGroup.items) {
-      itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    }
-    /**
-     * A section can legitimately end up with nothing visible — every item hidden
-     * or soft-deleted — and the filter above then leaves an empty array. Indexing
-     * it threw "Cannot read properties of undefined (reading '_id')", which
-     * surfaced as a 500 on stopItem and left the learner unable to complete the
-     * item at all. Treated as "last in this section" so sequencing moves on to the
-     * next section, matching how getFirstItemInSequence already guards this.
-     */
-    const sortedItems = (itemsGroup?.items ?? []).sort((a, b) =>
-      a.order.localeCompare(b.order),
+    if (modIndex === -1) return null;
+
+    const currentModule = sortedModules[modIndex];
+    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
-    const lastItem = sortedItems.length
-      ? sortedItems[sortedItems.length - 1]._id
-      : undefined;
-    if (!sortedItems.length || lastItem?.toString() === itemId) {
-      isLastItem = true;
-    }
+    const secIndex = sortedSections.findIndex(
+      s => s.sectionId?.toString() === sectionId,
+    );
+    if (secIndex === -1) return null;
 
-    // Handle when the item is the last item in the last section of the last module
-    if (isLastItem && isLastSection && isLastModule) {
-      return null;
-    }
+    const currentSection = sortedSections[secIndex];
+    const currentGroup = currentSection.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(
+          currentSection.itemsGroupId.toString(),
+        )
+      : null;
+    const rawVisibleItems = [...(currentGroup?.items ?? [])]
+      .filter((i: any) => !i.isHidden && !i.isDeleted)
+      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+    const currentItemIndex = rawVisibleItems.findIndex(
+      i => i._id?.toString() === itemId,
+    );
 
-    // Handle when the item is the last item in the last section but not the last module
-    if (isLastItem && isLastSection && !isLastModule) {
-      const currentModuleIndex = sortedModules.findIndex(
-        module => module.moduleId?.toString() === moduleId,
-      );
-      const nextModule = sortedModules[currentModuleIndex + 1];
-      const firstSection = nextModule?.sections.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        firstSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    if (currentItemIndex !== -1) {
+      for (let i = currentItemIndex + 1; i < rawVisibleItems.length; i++) {
+        const candidate = rawVisibleItems[i];
+        if (
+          resolveStrictMode(candidate, currentSection, currentModule).enabled
+        ) {
+          return {
+            moduleId,
+            sectionId,
+            itemId: candidate._id.toString(),
+            completed: false,
+          };
+        }
       }
-      const firstItem = itemsGroup.items.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-
-      return {
-        moduleId: nextModule?.moduleId.toString(),
-        sectionId: firstSection?.sectionId.toString(),
-        itemId: firstItem._id.toString(),
-        completed: false,
-      };
     }
 
-    // Handle when the item is the last item in the section but not the last section
-    if (isLastItem && !isLastSection) {
-      const currentSectionIndex = sortedSections?.findIndex(
-        section => section.sectionId?.toString() === sectionId,
-      );
-      const nextSection = sortedSections?.[currentSectionIndex + 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        nextSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    for (let mi = modIndex; mi < sortedModules.length; mi++) {
+      const mod = sortedModules[mi];
+      const secs =
+        mi === modIndex
+          ? sortedSections
+          : [...(mod.sections ?? [])].sort((a, b) =>
+              (a.order || '').localeCompare(b.order || ''),
+            );
+      const startSec = mi === modIndex ? secIndex + 1 : 0;
+      for (let si = startSec; si < secs.length; si++) {
+        const sec = secs[si];
+        if (!sec.itemsGroupId) continue;
+        const group = await this.itemRepo.readItemsGroup(
+          sec.itemsGroupId.toString(),
+        );
+        const strictItems = [...(group?.items ?? [])]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[0]._id.toString(),
+            completed: false,
+          };
+        }
       }
-      const firstItem = itemsGroup.items.sort((a, b) =>
-        a.order.localeCompare(b.order),
-      )[0];
-
-      return {
-        moduleId,
-        sectionId: nextSection?.sectionId.toString(),
-        itemId: firstItem._id.toString(),
-        completed: false,
-      };
-    }
-
-    if (!isLastItem) {
-      const currentItemIndex = sortedItems.findIndex(
-        item => item._id.toString() === itemId,
-      );
-      const nextItem = sortedItems[currentItemIndex + 1];
-
-      return {
-        moduleId,
-        sectionId,
-        itemId: nextItem._id.toString(),
-        completed: false,
-      };
     }
 
     return null;
@@ -1005,131 +1081,106 @@ class ProgressService extends BaseService {
     sectionId: string;
     itemId: string;
   } | null> {
-    let isFirstItem = false;
-    let isFirstSection = false;
-    let isFirstModule = false;
-
-    // order is missing on some legacy/partially-migrated documents (#1402
-    // hit the same thing for a different sort in this file) -- `|| ''`
-    // matches CourseVersionService.sortItemsByOrder's canonical guard, so an
-    // undefined order sorts first instead of crashing
-    // ("Cannot read properties of undefined (reading 'localeCompare')").
-    // getPreviousItemInSequence is now reachable from startItem's hot path
-    // (#1393's whole point is unsticking deadlocked students), so a legacy
-    // course crashing here would 500 the exact students this fix exists for.
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
       (a.order || '').localeCompare(b.order || ''),
     );
-    const firstModule = sortedModules[0].moduleId;
-    if (firstModule?.toString() === moduleId) {
-      isFirstModule = true;
-    }
-
-    const sortedSections = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.sort((a, b) => (a.order || '').localeCompare(b.order || ''));
-    // A module can genuinely have zero sections (right after creation, before
-    // its first section is added -- ModuleService.createModule's own "previous
-    // module has no sections" guard confirms this is a real authoring-time
-    // state). sortedSections?.[0] is then undefined (a valid array index, not
-    // a nullish base), so the `?.` on sortedSections alone doesn't protect the
-    // .sectionId access after it -- needs its own `?.` too.
-    const firstSection = sortedSections?.[0]?.sectionId;
-    if (firstSection?.toString() === sectionId) {
-      isFirstSection = true;
-    }
-
-    const itemsGroupId = courseVersion.modules
-      .find(module => module.moduleId?.toString() === moduleId)
-      ?.sections.find(
-        section => section.sectionId?.toString() === sectionId,
-      )?.itemsGroupId;
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      itemsGroupId?.toString(),
+    const modIndex = sortedModules.findIndex(
+      m => m.moduleId?.toString() === moduleId,
     );
-    if (itemsGroup && itemsGroup.items) {
-      itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    }
-    // Same empty-section guard as getNextItemInSequence: nothing visible means
-    // treat the item as first here, so we look to the previous section.
-    const sortedItems = (itemsGroup?.items ?? []).sort((a, b) =>
+    if (modIndex === -1) return null;
+
+    const currentModule = sortedModules[modIndex];
+    const sortedSections = [...(currentModule.sections ?? [])].sort((a, b) =>
       (a.order || '').localeCompare(b.order || ''),
     );
-    const firstItem = sortedItems.length ? sortedItems[0]._id : undefined;
-    if (!sortedItems.length || firstItem?.toString() === itemId) {
-      isFirstItem = true;
+    if (sortedSections.length === 0) {
+      return {moduleId, sectionId: '', itemId: ''};
     }
 
-    if (isFirstItem && isFirstSection && isFirstModule) {
-      return null;
-    }
+    const secIndex = sortedSections.findIndex(
+      s => s.sectionId?.toString() === sectionId,
+    );
+    if (secIndex === -1) return null;
 
-    if (isFirstItem && isFirstSection && !isFirstModule) {
-      const currentModuleIndex = sortedModules.findIndex(
-        module => module.moduleId?.toString() === moduleId,
-      );
-      const prevModule = sortedModules[currentModuleIndex - 1];
-      const lastSection = prevModule?.sections.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[prevModule.sections.length - 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        lastSection?.itemsGroupId.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    const currentSection = sortedSections[secIndex];
+    const currentGroup = currentSection.itemsGroupId
+      ? await this.itemRepo.readItemsGroup(
+          currentSection.itemsGroupId.toString(),
+        )
+      : null;
+    const rawVisibleItems = [...(currentGroup?.items ?? [])]
+      .filter((i: any) => !i.isHidden && !i.isDeleted)
+      .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+    const currentItemIndex = rawVisibleItems.findIndex(
+      i => i._id?.toString() === itemId,
+    );
+
+    if (currentItemIndex > 0) {
+      for (let i = currentItemIndex - 1; i >= 0; i--) {
+        const candidate = rawVisibleItems[i];
+        if (
+          resolveStrictMode(candidate, currentSection, currentModule).enabled
+        ) {
+          return {
+            moduleId,
+            sectionId,
+            itemId: candidate._id.toString(),
+          };
+        }
       }
-      // Same as above: the previous module's last section can genuinely have
-      // zero items in its items group (a section created but not yet
-      // populated), leaving lastItem undefined -- matches the `?.`/`|| ''`
-      // guard the isFirstItem && !isFirstSection branch below already uses
-      // for the identical situation.
-      const lastItem = itemsGroup.items.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[itemsGroup.items.length - 1];
-
-      return {
-        moduleId: prevModule?.moduleId.toString(),
-        sectionId: lastSection?.sectionId.toString(),
-        itemId: lastItem?._id?.toString() || '',
-      };
     }
 
-    if (isFirstItem && !isFirstSection) {
-      const currentSectionIndex = sortedSections?.findIndex(
-        section => section.sectionId?.toString() === sectionId,
-      );
-      const prevSection = sortedSections?.[currentSectionIndex - 1];
-      const itemsGroup = await this.itemRepo.readItemsGroup(
-        prevSection?.itemsGroupId?.toString(),
-      );
-      if (itemsGroup && itemsGroup.items) {
-        itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
+    let emptySectionFallback: {
+      moduleId: string;
+      sectionId: string;
+      itemId: string;
+    } | null = null;
+
+    for (let mi = modIndex; mi >= 0; mi--) {
+      const mod = sortedModules[mi];
+      const secs =
+        mi === modIndex
+          ? sortedSections
+          : [...(mod.sections ?? [])].sort((a, b) =>
+              (a.order || '').localeCompare(b.order || ''),
+            );
+      const startSec = mi === modIndex ? secIndex - 1 : secs.length - 1;
+      for (let si = startSec; si >= 0; si--) {
+        const sec = secs[si];
+        const group = sec.itemsGroupId
+          ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
+          : null;
+        const rawItems = group?.items ?? [];
+        const strictItems = [...rawItems]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[strictItems.length - 1]._id.toString(),
+          };
+        }
+        if (
+          !emptySectionFallback &&
+          rawItems.length === 0 &&
+          resolveStrictMode(undefined, sec, mod).enabled
+        ) {
+          emptySectionFallback = {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId?.toString() || '',
+            itemId: '',
+          };
+        }
       }
-      const lastItem = itemsGroup?.items?.sort((a, b) =>
-        (a.order || '').localeCompare(b.order || ''),
-      )[itemsGroup.items.length - 1];
-
-      return {
-        moduleId,
-        sectionId: prevSection?.sectionId?.toString() || '',
-        itemId: lastItem?._id?.toString() || '',
-      };
     }
 
-    if (!isFirstItem) {
-      const currentItemIndex = sortedItems?.findIndex(
-        item => item._id.toString() === itemId,
-      );
-      const prevItem = sortedItems[currentItemIndex - 1];
-
-      return {
-        moduleId,
-        sectionId,
-        itemId: prevItem?._id?.toString() || '',
-      };
-    }
-
-    return null;
+    return emptySectionFallback;
   }
 
   public async getPreviousVideoItem(
@@ -1181,39 +1232,39 @@ class ProgressService extends BaseService {
     itemId: string;
     completed: boolean;
   } | null> {
-    const sortedModules = [...courseVersion.modules].sort((a, b) =>
-      a.order.localeCompare(b.order),
+    const sortedModules = [...(courseVersion.modules ?? [])].sort((a, b) =>
+      (a.order || '').localeCompare(b.order || ''),
     );
 
-    const firstModule = sortedModules[0];
-    if (!firstModule) return null;
+    for (const mod of sortedModules) {
+      const sortedSections = [...(mod.sections ?? [])].sort((a, b) =>
+        (a.order || '').localeCompare(b.order || ''),
+      );
+      for (const sec of sortedSections) {
+        if (!sec.itemsGroupId) continue;
+        const itemsGroup = await this.itemRepo.readItemsGroup(
+          sec.itemsGroupId.toString(),
+        );
+        const strictItems = [...(itemsGroup?.items ?? [])]
+          .filter(
+            (i: any) =>
+              !i.isHidden &&
+              !i.isDeleted &&
+              resolveStrictMode(i, sec, mod).enabled,
+          )
+          .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
+        if (strictItems.length > 0) {
+          return {
+            moduleId: mod.moduleId.toString(),
+            sectionId: sec.sectionId.toString(),
+            itemId: strictItems[0]._id.toString(),
+            completed: false,
+          };
+        }
+      }
+    }
 
-    const sortedSections = [...firstModule.sections].sort((a, b) =>
-      a.order.localeCompare(b.order),
-    );
-    const firstSection = sortedSections[0];
-    if (!firstSection) return null;
-
-    const itemsGroup = await this.itemRepo.readItemsGroup(
-      firstSection.itemsGroupId.toString(),
-    );
-
-    if (!itemsGroup?.items?.length) return null;
-    itemsGroup.items = itemsGroup.items.filter((i: any) => !i.isHidden && !i.isDeleted);
-    if (!itemsGroup.items.length) return null;
-
-    const sortedItems = [...itemsGroup.items].sort((a, b) =>
-      a.order.localeCompare(b.order),
-    );
-    const firstItem = sortedItems[0];
-    if (!firstItem) return null;
-
-    return {
-      moduleId: firstModule.moduleId.toString(),
-      sectionId: firstSection.sectionId.toString(),
-      itemId: firstItem._id.toString(),
-      completed: false,
-    };
+    return null;
   }
 
   private async findFirstIncompleteItemInSequence(
@@ -1838,8 +1889,11 @@ class ProgressService extends BaseService {
     itemId: string,
     cohortId?: string,
   ): Promise<string> {
+    await this.contentLockService.assertOpenForUser(userId, itemId);
+    await this.assertNoRewatchPending(userId, itemId, cohortId);
+
     // Guru Setu Progress Override
-    if (courseId?.toString() === GURU_SETU_COURSE_ID && courseVersionId?.toString() === GURU_SETU_VERSION_ID) {
+    if (isGuruSetuProgressCourse(courseId, courseVersionId)) {
       await this.updateEnrollmentProgressPercent(userId, courseId, courseVersionId, undefined, false, undefined, undefined, cohortId);
     }
 
@@ -1861,7 +1915,17 @@ class ProgressService extends BaseService {
         session,
       );
 
-      if (isItemCompleted) {
+      const requiredRewatch =
+        isItemCompleted &&
+        (await this.isRequiredRewatch(
+          userId,
+          courseId,
+          courseVersionId,
+          itemId,
+          cohortId,
+        ));
+
+      if (isItemCompleted && !requiredRewatch) {
         // Item is already completed, skip watchTime creation and return existing watchTime or null
         const existingWatchTime = await this.progressRepository.getWatchTime(
           userId,
@@ -1900,12 +1964,25 @@ class ProgressService extends BaseService {
         session,
       );
 
-      const linearProgressionEnabled =
-        await this.getCourseSettingService().isLinearProgressionEnabled(
+      const [linearProgressionEnabled, courseVersion] = await Promise.all([
+        this.getCourseSettingService().isLinearProgressionEnabled(
           courseId,
           courseVersionId,
-        );
-      if (!linearProgressionEnabled && (courseId?.toString() !== GURU_SETU_COURSE_ID || courseVersionId?.toString() !== GURU_SETU_VERSION_ID)) {
+        ),
+        this.courseRepo.readVersion(courseVersionId),
+      ]);
+      const strictEnabled = await this.isItemStrictModeEnabled(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      );
+      if (
+        strictEnabled &&
+        !linearProgressionEnabled &&
+        (courseId?.toString() !== GURU_SETU_COURSE_ID ||
+          courseVersionId?.toString() !== GURU_SETU_VERSION_ID)
+      ) {
         const newProgress: Partial<IProgress> = {
           completed: isItemCompleted,
           currentModule: moduleId,
@@ -1921,7 +1998,7 @@ class ProgressService extends BaseService {
           newProgress,
           cohortId
         );
-      } else if (!linearProgressionEnabled) {
+      } else if (strictEnabled && !linearProgressionEnabled) {
         const newProgress: Partial<IProgress> = {
           completed: isItemCompleted,
           currentModule: moduleId,
@@ -2370,6 +2447,184 @@ class ProgressService extends BaseService {
     };
   }
 
+  /**
+   * In a linear course, failing a quiz (with attempts left) sends the student
+   * back to the video before it. That video is already complete, so it is
+   * normally neither tracked nor able to move the student on. While it is the
+   * student's current item it is a required rewatch: it is tracked again,
+   * and finishing it moves them back to the quiz.
+   */
+  private isRewatchOfCurrentVideo(
+    progress: IProgress | null,
+    item: {type?: string} | null,
+    linearProgressionEnabled: boolean,
+    itemId: string,
+  ): boolean {
+    return (
+      linearProgressionEnabled &&
+      !!progress &&
+      !progress.completed &&
+      item?.type === 'VIDEO' &&
+      progress.currentItem?.toString() === itemId
+    );
+  }
+
+  private async isRequiredRewatch(
+    userId: string,
+    courseId: string,
+    courseVersionId: string,
+    itemId: string,
+    cohortId?: string,
+  ): Promise<boolean> {
+    const [progress, item, linearProgressionEnabled] = await Promise.all([
+      this.progressRepository.findProgress(
+        userId,
+        courseId,
+        courseVersionId,
+        cohortId,
+      ),
+      this.itemRepo.readItemById(itemId),
+      this.getCourseSettingService().isLinearProgressionEnabled(
+        courseId,
+        courseVersionId,
+      ),
+    ]);
+    return this.isRewatchOfCurrentVideo(
+      progress,
+      item,
+      linearProgressionEnabled,
+      itemId,
+    );
+  }
+
+  /**
+   * Closes the rewatch's watch time, checks enough of the video was watched,
+   * and moves the student on to the next item. Completion and percentage are
+   * unchanged: the video was already counted.
+   */
+  private async finishRewatch(
+    progress: IProgress,
+    courseVersion: ICourseVersion,
+    item: Item,
+    userId: string,
+    courseId: string,
+    courseVersionId: string,
+    moduleId: string,
+    sectionId: string,
+    itemId: string,
+    watchItemId: string,
+    cohortId?: string,
+  ): Promise<void> {
+    await this.contentLockService.assertOpenForUser(userId, itemId);
+
+    await this._withTransaction(async session => {
+      const stoppedWatchTime =
+        await this.progressRepository.stopItemTrackingForItem(
+          watchItemId,
+          userId,
+          courseId,
+          courseVersionId,
+          itemId,
+          cohortId,
+          session,
+        );
+      if (!stoppedWatchTime) {
+        throw new BadRequestError(
+          'Your progress on this lesson was not saved. Please reload the page and play it again.',
+        );
+      }
+      this.validateWatchTime(item, stoppedWatchTime);
+
+      const nextItem = await this.getNextItemInSequence(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      );
+      if (!nextItem) return;
+
+      await this.progressRepository.updateProgress(
+        userId,
+        courseId,
+        courseVersionId,
+        {
+          currentModule: nextItem.moduleId,
+          currentSection: nextItem.sectionId,
+          currentItem: nextItem.itemId,
+          ...(cohortId ? {cohortId: new ObjectId(cohortId)} : {}),
+        },
+        cohortId,
+        session,
+      );
+    });
+  }
+
+  /**
+   * Refuses to start a quiz while the student still has to rewatch the video
+   * before it (see isRewatchOfCurrentVideo). Applies to students in linear
+   * courses only.
+   */
+  async assertNoRewatchPending(
+    userId: string,
+    quizId: string,
+    cohortId?: string,
+  ): Promise<void> {
+    const group = await this.itemRepo.findItemsGroupByItemId(quizId);
+    const ref = group?.items?.find(i => i._id?.toString() === quizId);
+    if (!group || !ref || ref.type !== 'QUIZ') return;
+
+    const place = await this.courseRepo.getItemGroupInfo(group._id);
+    if (!place) return;
+    const courseVersionId = place.courseVersionId.toString();
+    const courseVersion = await this.courseRepo.readVersion(courseVersionId);
+    if (!courseVersion) return;
+    const courseId = courseVersion.courseId.toString();
+
+    const progress = await this.progressRepository.findProgress(
+      userId,
+      courseId,
+      courseVersionId,
+      cohortId,
+    );
+    if (!progress || progress.completed) return;
+
+    const previousVideo = await this.getPreviousVideoItem(
+      courseVersion,
+      place.moduleId.toString(),
+      place.sectionId.toString(),
+      quizId,
+    );
+    if (!previousVideo) return;
+    if (progress.currentItem?.toString() !== previousVideo.itemId.toString()) {
+      return;
+    }
+
+    // Not yet completed means the student hasn't watched it the first time;
+    // the usual order checks refuse that case.
+    const videoCompleted = await this.progressRepository.isItemCompleted(
+      userId,
+      courseId,
+      courseVersionId,
+      previousVideo.itemId.toString(),
+      cohortId,
+    );
+    if (!videoCompleted) return;
+
+    // Last, so an ordinary attempt never needs the course settings.
+    const linearProgressionEnabled =
+      await this.getCourseSettingService().isLinearProgressionEnabled(
+        courseId,
+        courseVersionId,
+      );
+    if (!linearProgressionEnabled) return;
+
+    const video = await this.itemRepo.readItemById(
+      previousVideo.itemId.toString(),
+    );
+    throw new BadRequestError(
+      `Watch "${video?.name ?? 'the previous video'}" again before retaking this quiz.`,
+    );
+  }
 
   async stopItem(
     userId: string,
@@ -2430,6 +2685,29 @@ class ProgressService extends BaseService {
         cohortId,
       )
     ) {
+      if (
+        !isSkipped &&
+        this.isRewatchOfCurrentVideo(
+          progress,
+          item,
+          linearProgressionEnabled,
+          itemId,
+        )
+      ) {
+        await this.finishRewatch(
+          progress,
+          courseVersion,
+          item,
+          userId,
+          courseId,
+          courseVersionId,
+          moduleId,
+          sectionId,
+          itemId,
+          watchItemId,
+          cohortId,
+        );
+      }
       return;
     }
 
@@ -2441,6 +2719,40 @@ class ProgressService extends BaseService {
       throw new ForbiddenError(
         "This course version is inactive, you can't stop item",
       );
+    }
+
+    // Items removed from strict mode must not count towards strict progress
+    // or advance/overwrite the strict-mode progress cursor.
+    if (
+      !(await this.isItemStrictModeEnabled(
+        courseVersion,
+        moduleId,
+        sectionId,
+        itemId,
+      ))
+    ) {
+      if (!isSkipped && watchItemId) {
+        await this.progressRepository.stopItemTrackingForItem(
+          watchItemId,
+          userId,
+          courseId,
+          courseVersionId,
+          itemId,
+          cohortId,
+        );
+      }
+      return;
+    }
+
+    // A video locked mid-watch doesn't complete. Finishing a quiz that was
+    // already submitted is the exception: an attempt started before the lock
+    // may finish, and the production app stops the lesson after submitting.
+    const finishingSubmittedQuiz =
+      item.type === 'QUIZ' &&
+      !!attemptId &&
+      !!(await this.submissionRepository.get(itemId, userId, attemptId));
+    if (!finishingSubmittedQuiz) {
+      await this.contentLockService.assertOpenForUser(userId, itemId);
     }
 
     /**
@@ -2489,20 +2801,37 @@ class ProgressService extends BaseService {
       // ----------------------------------------------------
       if (item.type !== 'QUIZ') {
         if (!isSkipped) {
-          /**
-           * IMPORTANT:
-           * stopItemTracking should ideally be idempotent.
-           * If already stopped, do not hard-fail unless your business logic requires it.
-           */
-          stoppedWatchTime = await this.progressRepository.stopItemTracking(
-            watchItemId,
-            session,
-          );
+          // Closes this student's open session for this item, falling back
+          // from a stale client watchItemId to the latest open one.
+          stoppedWatchTime =
+            await this.progressRepository.stopItemTrackingForItem(
+              watchItemId,
+              userId,
+              courseId,
+              courseVersionId,
+              itemId,
+              cohortId,
+              session,
+            );
 
           if (!stoppedWatchTime) {
-            // Record was already closed by a concurrent request (endTime already
-            // set). Treat as idempotent success — progress has already advanced.
-            return;
+            // A concurrent stop may have completed the item already, which is
+            // a genuine success. Otherwise nothing was completed, and saying
+            // so lets the client keep the student on this item instead of
+            // moving them on to a lesson the server will refuse to open.
+            const completedMeanwhile =
+              await this.progressRepository.isItemCompleted(
+                userId,
+                courseId,
+                courseVersionId,
+                itemId,
+                cohortId,
+                session,
+              );
+            if (completedMeanwhile) return;
+            throw new BadRequestError(
+              'Your progress on this lesson was not saved. Please reload the page and play it again.',
+            );
           }
 
           await this.validateItemStopEligibility(
@@ -2686,10 +3015,7 @@ class ProgressService extends BaseService {
       // ----------------------------------------------------
       // 9. GURU SETU OVERRIDE
       // ----------------------------------------------------
-      if (
-        courseId?.toString() === GURU_SETU_COURSE_ID &&
-        courseVersionId?.toString() === GURU_SETU_VERSION_ID
-      ) {
+      if (isGuruSetuProgressCourse(courseId, courseVersionId)) {
         const guruProgress = await this.calculateGuruSetuProgress(
           userId,
           courseVersionId,
@@ -2700,6 +3026,7 @@ class ProgressService extends BaseService {
           guruProgress.percentCompleted,
           guruProgress.completedItemsCount,
           cohortId,
+          session,
         );
       }
 
@@ -2711,6 +3038,7 @@ class ProgressService extends BaseService {
         percentCompleted,
         completedCourseItemsCount,
         cohortId,
+        session,
       );
 
       // Detect the first time the student reaches the follow-up threshold so we
@@ -3851,29 +4179,41 @@ class ProgressService extends BaseService {
         );
       }
     } else {
-      const previousDetails = await this.getPreviousItemInSequence(
-        courseVersion,
-        progress.currentModule.toString(),
-        progress.currentSection.toString(),
-        quizId,
-      );
+        // Back to the video before the quiz, which the student must watch
+        // again before retaking it (see isRewatchOfCurrentVideo). Matches the
+        // send-back in resolveQuizProgressOutcome.
+        const quizModule = quizModuleId || progress.currentModule.toString();
+        const quizSection = quizSectionId || progress.currentSection.toString();
+        const previousDetails =
+          (await this.getPreviousVideoItem(
+            courseVersion,
+            quizModule,
+            quizSection,
+            quizId,
+          )) ??
+          (await this.getPreviousItemInSequence(
+            courseVersion,
+            quizModule,
+            quizSection,
+            quizId,
+          ));
 
-      if (previousDetails) {
-        const previousProgress = {
-          currentModule: previousDetails.moduleId,
-          currentSection: previousDetails.sectionId,
-          currentItem: previousDetails.itemId,
-        };
+        if (previousDetails) {
+          const previousProgress = {
+            currentModule: previousDetails.moduleId,
+            currentSection: previousDetails.sectionId,
+            currentItem: previousDetails.itemId,
+          };
 
-        await this.progressRepository.updateProgress(
-          userId,
-          courseId,
-          courseVersionId,
-          previousProgress,
-          cohortId,
-          session,
-        );
-      }
+          await this.progressRepository.updateProgress(
+            userId,
+            courseId,
+            courseVersionId,
+            previousProgress,
+            cohortId,
+            session,
+          );
+        }
     }
     // if we refresh the quiz page after passing then the student will land on next item
     //  and as the stop item is not called for that quiz endtime will never be created
@@ -4464,6 +4804,8 @@ class ProgressService extends BaseService {
     cohortId?: string,
     session?: ClientSession,
   ): Promise<{ message: String; alreadyCompleted: Boolean }> {
+    await this.contentLockService.assertOpenForUser(userId, itemId);
+
     const item = await this.itemRepo.readItem(courseVersionId, itemId);
     if (!item) {
       throw new NotFoundError(`Item ${itemId} not found`);
@@ -5053,6 +5395,7 @@ class ProgressService extends BaseService {
 
         for (const item of group.items) {
           if (item.isHidden) continue; // skip hidden items
+          if (!resolveStrictMode(item, section, module).enabled) continue;
           moduleItemIds.push(item._id.toString());
         }
       }
@@ -5129,7 +5472,7 @@ class ProgressService extends BaseService {
     }
 
     // Guru Setu Progress Override
-    if (courseId?.toString() === GURU_SETU_COURSE_ID && versionId?.toString() === GURU_SETU_VERSION_ID) {
+    if (isGuruSetuProgressCourse(courseId, versionId)) {
       const guruProgress = await this.calculateGuruSetuProgress(userId, versionId);
       await this.enrollmentRepo.updateProgressPercentById(
         enrollment._id!.toString(),
@@ -5380,7 +5723,33 @@ class ProgressService extends BaseService {
   async getLeaderboardNoAuth(
     courseId: string,
     courseVersionId: string,
+    page?: number,
+    limit?: number,
   ): Promise<GetLeaderboardResponse> {
+    const key = `${courseId}:${courseVersionId}`;
+    const board = await this.noAuthLeaderboardCache.getOrCompute(key, () =>
+      this.buildLeaderboardNoAuth(courseId, courseVersionId, key),
+    );
+
+    const total = board.data.length;
+    if (!limit) {
+      return { ...board, total };
+    }
+    const start = ((page ?? 1) - 1) * limit;
+    return { ...board, data: board.data.slice(start, start + limit), total };
+  }
+
+  private _noAuthLeaderboardCache?: NoAuthLeaderboardCache;
+
+  private get noAuthLeaderboardCache(): NoAuthLeaderboardCache {
+    return (this._noAuthLeaderboardCache ??= new NoAuthLeaderboardCache());
+  }
+
+  private async buildLeaderboardNoAuth(
+    courseId: string,
+    courseVersionId: string,
+    key: string,
+  ): Promise<NoAuthLeaderboard> {
     const course = await this.courseRepo.read(courseId);
     if (!course) {
       throw new BadRequestError(`Invalid courseId: ${courseId}`);
@@ -5391,127 +5760,145 @@ class ProgressService extends BaseService {
       throw new BadRequestError(`Invalid courseVersionId: ${courseVersionId}`);
     }
 
-    // Get all progress records for this course version
-    const progressRecords =
-      await this.progressRepository.getAllProgressForCourseVersion(
-        courseId,
-        courseVersionId,
-      );
-
-    if (!progressRecords) {
-      throw new BadRequestError(
-        `No progress records found for course ${courseId} and version ${courseVersionId}`,
-      );
-    }
-
-    // Get all enrollments to fetch completion percentages
-    const enrollments = await this.enrollmentRepo.getEnrollmentsByCourseVersion(
+    // Every active student in the version, across all cohorts — this is the
+    // public, cohort-agnostic leaderboard. Only the fields used below are
+    // loaded: whole documents for a large course exhausted the instance's
+    // memory.
+    const enrollments = await this.enrollmentRepo.getLeaderboardEnrollments(
       courseId,
       courseVersionId,
     );
 
-    if (!enrollments || enrollments.length === 0) {
+    if (enrollments.length === 0) {
       throw new BadRequestError(
         `No enrollments found for course ${courseId} and version ${courseVersionId}`,
       );
     }
 
-    const enrollmentMap = new Map();
+    // One row per student. A student enrolled in more than one cohort of the
+    // version keeps their furthest enrollment.
+    const enrollmentByUser = new Map<
+      string,
+      { completionPercentage: number; enrolledAt: Date | null }
+    >();
     for (const enrollment of enrollments) {
-      enrollmentMap.set(enrollment.userId.toString(), {
-        completionPercentage: enrollment.percentCompleted ?? 0,
-        enrolledAt: enrollment.enrollmentDate,
-      });
+      const userId = enrollment.userId?.toString();
+      if (!userId) continue;
+      const completionPercentage = Math.min(
+        100,
+        enrollment.percentCompleted ?? 0,
+      );
+      const existing = enrollmentByUser.get(userId);
+      if (!existing || completionPercentage > existing.completionPercentage) {
+        enrollmentByUser.set(userId, {
+          completionPercentage,
+          enrolledAt: enrollment.enrollmentDate ?? null,
+        });
+      }
     }
 
-    // Get user names for all enrolled students
-    const userIds = enrollments.map(e => e.userId.toString());
-    const users = await this.userRepo.getUsersByIds(userIds);
-    if (!users || users.length === 0) {
+    // Finishers are not recalculated: a student at 100% with a completion
+    // date keeps the row built when they first appeared as finished. Drop
+    // any who are no longer enrolled at 100% so they are rebuilt below.
+    const settledFinishers = this.noAuthLeaderboardCache.finishersFor(key);
+    for (const userId of settledFinishers.keys()) {
+      if (enrollmentByUser.get(userId)?.completionPercentage !== 100) {
+        settledFinishers.delete(userId);
+      }
+    }
+
+    const toLookUp = [...enrollmentByUser.keys()].filter(
+      userId => !settledFinishers.has(userId),
+    );
+    const [completionRows, users] = await Promise.all([
+      this.progressRepository.getCompletionForUsers(
+        courseId,
+        courseVersionId,
+        toLookUp,
+      ),
+      this.userRepo.getNamesAndEmailsByIds(toLookUp),
+    ]);
+
+    if (toLookUp.length > 0 && users.length === 0 && settledFinishers.size === 0) {
       throw new BadRequestError(
         'No users found for the given course and version',
       );
     }
-    const userMap = new Map();
-    for (const user of users) {
-      if (user) {
-        const fullName =
-          `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
-          'Unknown User';
-        userMap.set(user._id?.toString(), { name: fullName, email: user.email });
+
+    // A student can have more than one progress row in a version; take the
+    // earliest completion among them.
+    const completedAtByUser = new Map<string, Date>();
+    for (const row of completionRows) {
+      if (!row.completed || !row.completedAt) continue;
+      const previous = completedAtByUser.get(row.userId);
+      if (!previous || new Date(row.completedAt) < new Date(previous)) {
+        completedAtByUser.set(row.userId, row.completedAt);
       }
     }
 
-    const formatToIST = (date?: Date | string | null): string => {
-      if (!date) return '—';
+    const userById = new Map<string, { name: string; email?: string }>();
+    for (const user of users) {
+      const fullName =
+        `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
+        'Unknown User';
+      userById.set(user._id, { name: fullName, email: user.email });
+    }
 
-      return new Date(date).toLocaleString('en-IN', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: true,
-      });
-    };
+    const rows: NoAuthLeaderboardRow[] = [];
+    for (const [userId, enrollment] of enrollmentByUser) {
+      const settled = settledFinishers.get(userId);
+      if (settled) {
+        rows.push(settled);
+        continue;
+      }
 
-    // Combine progress and enrollment data
-    const leaderboardData = progressRecords.map(progress => {
-      const userId = progress.userId.toString();
-      const enrollment = enrollmentMap.get(userId);
-      const user = userMap.get(userId);
-
-      return {
+      const user = userById.get(userId);
+      const completedAt = completedAtByUser.get(userId) ?? null;
+      const row: NoAuthLeaderboardRow = {
         userId,
         userName: user?.name || 'Unknown User',
         email: user?.email || 'No email',
-
-        completionPercentage: Math.min(100, enrollment?.completionPercentage ?? 0),
-
-        completedAt:
-          progress.completed && progress.completedAt
-            ? formatToIST(progress.completedAt)
-            : 'Not completed yet',
-
-        enrolledAt: enrollment?.enrolledAt
-          ? formatToIST(enrollment.enrolledAt)
+        completionPercentage: enrollment.completionPercentage,
+        completedAtMs: completedAt ? new Date(completedAt).getTime() : null,
+        completedAt: completedAt
+          ? IST_DATE_TIME.format(new Date(completedAt))
+          : 'Not completed yet',
+        enrolledAt: enrollment.enrolledAt
+          ? IST_DATE_TIME.format(new Date(enrollment.enrolledAt))
           : 'No enrollment date',
       };
-    });
+      if (row.completionPercentage === 100 && row.completedAtMs !== null) {
+        settledFinishers.set(userId, row);
+      }
+      rows.push(row);
+    }
 
-    // Sort by Progress % (highest first), then by Completion Date (earliest first) for ties
-    const sortedLeaderboard = leaderboardData.sort((a, b) => {
-      // Primary sort: by completion percentage (descending - highest first)
+    // Progress % (highest first), then completion time (earliest first).
+    // Sorts on the raw time: the display strings do not parse back to dates.
+    rows.sort((a, b) => {
       if (a.completionPercentage !== b.completionPercentage) {
         return b.completionPercentage - a.completionPercentage;
       }
-
-      // Secondary sort: by completedAt (ascending - earliest first) for same percentage
-      if (a.completedAt && b.completedAt) {
-        return (
-          new Date(a.completedAt).getTime() - new Date(b.completedAt).getTime()
-        );
+      if (a.completedAtMs !== null && b.completedAtMs !== null) {
+        return a.completedAtMs - b.completedAtMs;
       }
-
-      // If one has completedAt and other doesn't, prioritize the one with completedAt
-      if (a.completedAt) return -1;
-      if (b.completedAt) return 1;
-
-      // Both don't have completedAt, maintain current order
+      if (a.completedAtMs !== null) return -1;
+      if (b.completedAtMs !== null) return 1;
       return 0;
     });
-
-    const rankedLeaderboard = sortedLeaderboard.map((student, index) => ({
-      rank: index + 1,
-      ...student,
-    }));
 
     return {
       course: course.name,
       version: courseVersion.version,
-      data: rankedLeaderboard,
+      data: rows.map((row, index) => ({
+        rank: index + 1,
+        userId: row.userId,
+        userName: row.userName,
+        email: row.email,
+        completionPercentage: row.completionPercentage,
+        completedAt: row.completedAt,
+        enrolledAt: row.enrolledAt,
+      })),
     };
   }
 

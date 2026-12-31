@@ -68,6 +68,9 @@ export interface ISettingRepository {
     audit: AuditingDto,
     session?: ClientSession,
     crowdsourcedQuestionSubmissionEnabled?: boolean,
+    caseStudiesEnabled?: boolean,
+    caseStudyStrictUnlockEnabled?: boolean,
+    caseStudyWeakStreakThreshold?: number,
   ): Promise<UpdateResult | null>;
 
   updateRegistrationSchemas(
@@ -110,6 +113,7 @@ export interface ISettingRepository {
       isActive: boolean;
       registrationsAutoApproved?: boolean;
       autoapproval_emails?: string[];
+      autoApprovalMode?: 'EVERYONE' | 'LIST';
       cohortSettings?: ObjectId[];
     },
     session?: ClientSession,

@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo, ChangeEvent, use } from "react";
 import * as Papa from 'papaparse';
-import { useAddQuestionBankToQuiz, useAddQuestionToBank, useCreateQuestion, useCreateQuestionBank, useOverallVideoAnalytics, userParseCSVtoItems, useUpdateItemOptional, useUpdateItemProctoring, useUpdateModuleProctoring, useVideoUserAnalytics } from '@/hooks/hooks';
+import { useAddQuestionBankToQuiz, useAddQuestionToBank, useCreateQuestion, useCreateQuestionBank, useOverallVideoAnalytics, userParseCSVtoItems, useUpdateItemOptional, useUpdateItemProctoring, useUpdateModuleProctoring, useUpdateModuleStudyMode, useUpdateSectionStudyMode, useUpdateItemStudyMode, useVideoUserAnalytics } from '@/hooks/hooks';
+import { StudyModePanel } from '@/components/StudyModePanel';
+import { studyModeState } from '@/utils/studyMode';
+import { ContentLockPanel } from '@/components/ContentLockPanel';
+import { contentLockState } from '@/utils/contentLock';
+import { useUpdateItemLock, useUpdateModuleLock, useUpdateSectionLock } from '@/hooks/hooks';
 import { BarChart3, Download, LogOut, Upload, UserRoundCheck, Video, Clock, PlayCircle, Users, Search, LockOpen, Lock } from 'lucide-react';
-import { useHideItem } from '@/hooks/hooks';
+import { useHideItem, exportCourseQuestionBank } from '@/hooks/hooks';
 import { DetectorChecklist, allDetectorsOff, type DetectorSetting } from '@/components/proctoring-detectors';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
@@ -40,6 +45,7 @@ import {
   ArrowDown,
   Pencil,
   MessageSquareQuote,
+  Scale,
 } from "lucide-react";
 
 import { useNavigate } from "@tanstack/react-router";
@@ -62,6 +68,8 @@ import ProjectItem from "./components/ProjectItem";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, SidebarResizablePanel } from "@/components/ui/resizable";
 import FeedbackFormEditor from "./FeedbackFormEditor";
 import ReflectionItemEditor from './components/ReflectionItemEditor';
+import CaseStudyItemEditor from './components/CaseStudyItemEditor';
+import CaseStudyResponsesPanel from './components/CaseStudyResponsesPanel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/utils/utils";
@@ -102,6 +110,7 @@ const getItemIcon = (type: string) => {
     case "PROJECT": return <FolderKanban className="h-3 w-3" />;
     case "FEEDBACK": return <MessageSquare className="h-3 w-3" />;
     case "REFLECTION": return <NotebookPen className="h-3 w-3" />;
+    case "CASE_STUDY": return <Scale className="h-3 w-3" />;
     default: return null;
   }
 };
@@ -156,7 +165,9 @@ function TeacherCourseContent() {
   const [pendingInvites, setPendingInvites] = useState<any[]>([]);
   const invitesRef = useRef<HTMLDivElement | null>(null);
   const [videoTab, setVideoTab] = useState("video");
+  const [caseStudyTab, setCaseStudyTab] = useState("settings");
   const [isReorderEnabled, setIsReorderEnabled] = useState(false);
+  const [isExportingQuestionBank, setIsExportingQuestionBank] = useState(false);
 
 
 
@@ -172,6 +183,19 @@ function TeacherCourseContent() {
   // Use correct keys for course/version IDs
   const courseId = currentCourse?.courseId;
   const versionId = currentCourse?.versionId;
+
+  const handleExportQuestionBank = async () => {
+    if (!courseId || !versionId) return;
+    setIsExportingQuestionBank(true);
+    try {
+      await exportCourseQuestionBank(courseId, versionId);
+      toast.success("Question bank exported");
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to export question bank");
+    } finally {
+      setIsExportingQuestionBank(false);
+    }
+  };
 
 
 
@@ -520,6 +544,12 @@ function TeacherCourseContent() {
   const updateItemOptional = useUpdateItemOptional();
   const updateItemProctoring = useUpdateItemProctoring();
   const updateModuleProctoring = useUpdateModuleProctoring();
+  const updateModuleStudyMode = useUpdateModuleStudyMode();
+  const updateSectionStudyMode = useUpdateSectionStudyMode();
+  const updateItemStudyMode = useUpdateItemStudyMode();
+  const updateModuleLock = useUpdateModuleLock();
+  const updateSectionLock = useUpdateSectionLock();
+  const updateItemLock = useUpdateItemLock();
 
   // Refetch after any success
   useEffect(() => {
@@ -1873,6 +1903,24 @@ function TeacherCourseContent() {
                   </div>
                 </div>
                 <TooltipProvider>
+                  <div className="flex items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7 text-muted-foreground"
+                        onClick={handleExportQuestionBank}
+                        disabled={isExportingQuestionBank || !courseId || !versionId}
+                      >
+                        {isExportingQuestionBank ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        <span className="sr-only">Export question bank as CSV</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {isExportingQuestionBank ? "Exporting…" : "Export all quiz questions (CSV)"}
+                    </TooltipContent>
+                  </Tooltip>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -1889,6 +1937,7 @@ function TeacherCourseContent() {
                       {isReorderEnabled ? "Disable Reordering" : "Enable Reordering"}
                     </TooltipContent>
                   </Tooltip>
+                  </div>
                 </TooltipProvider>
               </div>
               <Separator className="opacity-50" />
@@ -2350,6 +2399,34 @@ function TeacherCourseContent() {
                                                           console.error(err);
                                                         });
                                                     }
+                                                    else if (type === "case_study") {
+                                                      createItemAsync({
+                                                        params: {
+                                                          path: {
+                                                            versionId: versionId!,
+                                                            moduleId: module.moduleId,
+                                                            sectionId: section.sectionId,
+                                                          },
+                                                        },
+                                                        body: {
+                                                          type: "CASE_STUDY",
+                                                          name: "Case study",
+                                                          description: "Write a structured response to the case, then judge pairs of peers' responses",
+                                                          caseStudyDetails: {},
+                                                        } as any,
+                                                      })
+                                                        .then(() => {
+                                                          refetchVersion();
+                                                          if (shouldFetchItems) {
+                                                            refetchItems();
+                                                          }
+                                                          toast.success("Case study added");
+                                                        })
+                                                        .catch((err) => {
+                                                          toast.error("Failed to add case study");
+                                                          console.error(err);
+                                                        });
+                                                    }
                                                     else if (type === "csv_upload") {
                                                       setActiveSectionInfo({ moduleId: module.moduleId, sectionId: section.sectionId });
                                                       setShowCSVUpload(true);
@@ -2379,6 +2456,8 @@ function TeacherCourseContent() {
                                                 <option value="feedback">Feedback Form</option>
 
                                                 <option value="reflection">Reflection (peer reviewed)</option>
+
+                                                <option value="case_study">Case Study (peer reviewed)</option>
 
                                                 <option
                                                   value="project"
@@ -3002,6 +3081,85 @@ function TeacherCourseContent() {
                                 )}
                               </div>
                             );
+                          })()}
+                          {/* Study mode: read from the live version tree / section item list,
+                              not the selection snapshot, so a save shows up straight away. */}
+                          {(() => {
+                            if (!versionId) return null;
+                            const findModule = (id?: string) => modules.find((m: any) => m.moduleId === id);
+                            if (selectedEntity.type === "module") {
+                              const moduleId = selectedEntity.data?.moduleId;
+                              const mod = findModule(moduleId) ?? selectedEntity.data;
+                              return (
+                                <>
+                                <StudyModePanel
+                                  level="module"
+                                  state={studyModeState(mod, [])}
+                                  isPending={updateModuleStudyMode.isPending}
+                                  save={studyModeEnabled => updateModuleStudyMode.mutateAsync({ versionId, moduleId, studyModeEnabled })}
+                                />
+                                <ContentLockPanel
+                                  level="module"
+                                  state={contentLockState(mod, [])}
+                                  isPending={updateModuleLock.isPending}
+                                  save={isLocked => updateModuleLock.mutateAsync({ versionId, moduleId, isLocked })}
+                                />
+                                </>
+                              );
+                            }
+                            if (selectedEntity.type === "section") {
+                              const sectionId = selectedEntity.data?.sectionId;
+                              const mod =
+                                findModule(selectedEntity.parentIds?.moduleId) ??
+                                modules.find((m: any) => (m.sections || []).some((sec: any) => sec.sectionId === sectionId));
+                              if (!mod) return null;
+                              const sec = (mod.sections || []).find((x: any) => x.sectionId === sectionId) ?? selectedEntity.data;
+                              return (
+                                <>
+                                <StudyModePanel
+                                  level="section"
+                                  state={studyModeState(sec, [mod])}
+                                  isPending={updateSectionStudyMode.isPending}
+                                  save={studyModeEnabled =>
+                                    updateSectionStudyMode.mutateAsync({ versionId, moduleId: mod.moduleId, sectionId, studyModeEnabled })
+                                  }
+                                />
+                                <ContentLockPanel
+                                  level="section"
+                                  state={contentLockState(sec, [mod])}
+                                  isPending={updateSectionLock.isPending}
+                                  save={isLocked =>
+                                    updateSectionLock.mutateAsync({ versionId, moduleId: mod.moduleId, sectionId, isLocked })
+                                  }
+                                />
+                                </>
+                              );
+                            }
+                            if (selectedEntity.type === "item" && activeSectionInfo) {
+                              const itemId = selectedEntity.data?._id;
+                              const mod = findModule(activeSectionInfo.moduleId);
+                              const sec = (mod?.sections || []).find((x: any) => x.sectionId === activeSectionInfo.sectionId);
+                              const refs: any[] = (currentSectionItems as any)?.items || (Array.isArray(currentSectionItems) ? currentSectionItems : []);
+                              const ref = refs.find(r => (r._id?.toString?.() ?? r._id) === itemId);
+                              if (!itemId) return null;
+                              return (
+                                <>
+                                <StudyModePanel
+                                  level="lesson"
+                                  state={studyModeState(ref, [sec, mod])}
+                                  isPending={updateItemStudyMode.isPending}
+                                  save={studyModeEnabled => updateItemStudyMode.mutateAsync({ versionId, itemId, studyModeEnabled })}
+                                />
+                                <ContentLockPanel
+                                  level="lesson"
+                                  state={contentLockState(ref, [sec, mod])}
+                                  isPending={updateItemLock.isPending}
+                                  save={isLocked => updateItemLock.mutateAsync({ versionId, itemId, isLocked })}
+                                />
+                                </>
+                              );
+                            }
+                            return null;
                           })()}
                           {selectedEntity.type === "module" && (() => {
                             const moduleId = selectedEntity.data?.moduleId;
@@ -3769,7 +3927,47 @@ function TeacherCourseContent() {
                             refetchItems();
                             refetchItem();
                           }}
+                          onDelete={() => {
+                            deleteItemAsync({
+                              params: { path: { courseId: courseId || "", itemsGroupId: selectedEntity.parentIds?.itemsGroupId || "", itemId: selectedEntity.data._id } }
+                            }).then(() => {
+                              refetchVersion();
+                              refetchItems();
+                            });
+                            setSelectedEntity(null);
+                          }}
                         />
+                      )}
+
+                      {selectedEntity.type === "item" && selectedEntity.data.type === "CASE_STUDY" && (
+                        <Tabs value={caseStudyTab} onValueChange={setCaseStudyTab} className="mb-4">
+                          <TabsList>
+                            <TabsTrigger value="settings">Settings</TabsTrigger>
+                            <TabsTrigger value="responses">Responses</TabsTrigger>
+                          </TabsList>
+                          {caseStudyTab === "settings" && (
+                            <CaseStudyItemEditor
+                              itemId={selectedEntity.data._id}
+                              courseId={courseId!}
+                              versionId={versionId!}
+                              name={selectedEntity.data.name}
+                              description={selectedEntity.data.description}
+                              details={(selectedItemData as any)?.details}
+                              onSaved={() => {
+                                refetchVersion();
+                                refetchItems();
+                                refetchItem();
+                              }}
+                            />
+                          )}
+                          {caseStudyTab === "responses" && (
+                            <CaseStudyResponsesPanel
+                              courseId={courseId!}
+                              versionId={versionId!}
+                              itemId={selectedEntity.data._id}
+                            />
+                          )}
+                        </Tabs>
                       )}
 
                       {selectedEntity.type === "item" && selectedEntity.data.type === "FEEDBACK" && (

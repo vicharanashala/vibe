@@ -368,6 +368,54 @@ class ReflectionDetailsPayloadValidator {
   minReviewsToReveal?: number;
 }
 
+class CaseStudyDetailsPayloadValidator {
+  @JSONSchema({
+    description:
+      'The case scenario/prompt shown to the learner (markdown). Required for a usable case.',
+    example: 'A student keeps giving confidently wrong answers in class...',
+    type: 'string',
+  })
+  @IsString()
+  @IsOptional()
+  bodyMarkdown?: string;
+
+  @JSONSchema({
+    description:
+      'Wins a response needs before it leaves the review pool (1-25). Defaults to 7.',
+    example: 7,
+    type: 'integer',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(25)
+  @IsOptional()
+  reviewsRequired?: number;
+
+  @JSONSchema({
+    description:
+      'Comparisons each learner must judge (1-25). Defaults to 7.',
+    example: 7,
+    type: 'integer',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(25)
+  @IsOptional()
+  picksRequired?: number;
+
+  @JSONSchema({
+    description:
+      'Consecutive losses before the author is prompted to revise (0-25, 0 disables). Defaults to 3.',
+    example: 3,
+    type: 'integer',
+  })
+  @IsInt()
+  @Min(0)
+  @Max(25)
+  @IsOptional()
+  weakStreakThreshold?: number;
+}
+
 class CreateItemBody implements Partial<IBaseItem> {
   @JSONSchema({
     description: 'Title of the item',
@@ -412,7 +460,7 @@ class CreateItemBody implements Partial<IBaseItem> {
     description: 'Type of the item: VIDEO, BLOG, or QUIZ',
     example: 'VIDEO',
     type: 'string',
-    enum: ['VIDEO', 'BLOG', 'QUIZ', 'PROJECT', 'FEEDBACK', 'REFLECTION'],
+    enum: ['VIDEO', 'BLOG', 'QUIZ', 'PROJECT', 'FEEDBACK', 'REFLECTION', 'CASE_STUDY'],
   })
   @IsEnum(ItemType)
   @IsNotEmpty()
@@ -476,6 +524,12 @@ class CreateItemBody implements Partial<IBaseItem> {
   @ValidateNested()
   @Type(() => ReflectionDetailsPayloadValidator)
   reflectionDetails?: ReflectionDetailsPayloadValidator;
+
+  @ValidateIf(o => o.type === ItemType.CASE_STUDY)
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CaseStudyDetailsPayloadValidator)
+  caseStudyDetails?: CaseStudyDetailsPayloadValidator;
 }
 
 class UpdateItemBody implements Partial<IBaseItem> {
@@ -522,7 +576,7 @@ class UpdateItemBody implements Partial<IBaseItem> {
     description: 'Type of the item: VIDEO, BLOG, QUIZ or PROJECT',
     example: 'VIDEO',
     type: 'string',
-    enum: ['VIDEO', 'BLOG', 'QUIZ', 'PROJECT', 'FEEDBACK', 'REFLECTION'],
+    enum: ['VIDEO', 'BLOG', 'QUIZ', 'PROJECT', 'FEEDBACK', 'REFLECTION', 'CASE_STUDY'],
   })
   @IsEnum(ItemType)
   @IsNotEmpty()
@@ -580,6 +634,8 @@ class UpdateItemBody implements Partial<IBaseItem> {
         return FeedBackFormPayloadValidator;
       case ItemType.REFLECTION:
         return ReflectionDetailsPayloadValidator;
+      case ItemType.CASE_STUDY:
+        return CaseStudyDetailsPayloadValidator;
       default:
         throw new Error(`Unknown item type: ${itemType}`);
     }
@@ -590,7 +646,8 @@ class UpdateItemBody implements Partial<IBaseItem> {
     | QuizDetailsPayloadValidator
     | ProjectDetailsPayloadValidator
     | FeedBackFormPayloadValidator
-    | ReflectionDetailsPayloadValidator;
+    | ReflectionDetailsPayloadValidator
+    | CaseStudyDetailsPayloadValidator;
 }
 
 class MoveItemBody {
@@ -1117,6 +1174,89 @@ class GetFeedbackSubmissionsQuery {
 
   @IsString()
   limit?: string;
+
+  @JSONSchema({description: 'Only this student’s responses', type: 'string'})
+  @IsOptional()
+  @IsMongoId()
+  userId?: string;
+
+  @JSONSchema({description: 'Only responses from this cohort', type: 'string'})
+  @IsOptional()
+  @IsMongoId()
+  cohortId?: string;
+
+  @JSONSchema({
+    description:
+      "'latest' (default): each student's current answer only; 'all': include replaced answers",
+    type: 'string',
+    enum: ['latest', 'all'],
+  })
+  @IsOptional()
+  @IsIn(['latest', 'all'])
+  history?: 'latest' | 'all';
+}
+
+class FeedbackExportQuery {
+  @JSONSchema({
+    description: "File format: 'xlsx' (default) or 'csv'",
+    type: 'string',
+    enum: ['xlsx', 'csv'],
+  })
+  @IsOptional()
+  @IsIn(['xlsx', 'csv'])
+  format?: 'xlsx' | 'csv';
+
+  @JSONSchema({
+    description:
+      "Course CSV only: 'all' (default, every answer) or 'watch' (one row per student per video)",
+    type: 'string',
+    enum: ['all', 'watch'],
+  })
+  @IsOptional()
+  @IsIn(['all', 'watch'])
+  type?: 'all' | 'watch';
+
+  @JSONSchema({description: 'Only this cohort', type: 'string'})
+  @IsOptional()
+  @IsMongoId()
+  cohortId?: string;
+
+  @JSONSchema({
+    description:
+      "'latest' (default): current answers only; 'all': include replaced answers",
+    type: 'string',
+    enum: ['latest', 'all'],
+  })
+  @IsOptional()
+  @IsIn(['latest', 'all'])
+  history?: 'latest' | 'all';
+}
+
+class CourseVersionFeedbackParams {
+  @JSONSchema({description: 'Course ID', type: 'string'})
+  @IsMongoId()
+  courseId: string;
+
+  @JSONSchema({description: 'Course version ID', type: 'string'})
+  @IsMongoId()
+  versionId: string;
+}
+
+class UpdateFeedbackSettingsBody {
+  @JSONSchema({
+    description:
+      'Whether students can send feedback forms in study mode (how phones answer).',
+    type: 'boolean',
+  })
+  @IsBoolean()
+  studyModeFeedback: boolean;
+}
+
+class GetFeedbackSummaryQuery {
+  @JSONSchema({description: 'Only responses from this cohort', type: 'string'})
+  @IsOptional()
+  @IsMongoId()
+  cohortId?: string;
 }
 
 class CSVRow {
@@ -1208,6 +1348,7 @@ class csvResponse {
 }
 
 export {
+  UpdateFeedbackSettingsBody,
   CreateItemBody,
   UpdateItemBody,
   MoveItemBody,
@@ -1215,6 +1356,7 @@ export {
   QuizDetailsPayloadValidator,
   BlogDetailsPayloadValidator,
   ReflectionDetailsPayloadValidator,
+  CaseStudyDetailsPayloadValidator,
   VersionModuleSectionItemParams,
   CourseVersionModuleSectionParams,
   CSVItemBody,
@@ -1229,6 +1371,9 @@ export {
   GetItemParams,
   GetFeedbackSubmissionsParams,
   GetFeedbackSubmissionsQuery,
+  GetFeedbackSummaryQuery,
+  FeedbackExportQuery,
+  CourseVersionFeedbackParams,
   CSVRow,
   csvResponse
 };
@@ -1254,6 +1399,9 @@ export const ITEM_VALIDATORS = [
   GetItemParams,
   GetFeedbackSubmissionsParams,
   GetFeedbackSubmissionsQuery,
+  GetFeedbackSummaryQuery,
+  FeedbackExportQuery,
+  CourseVersionFeedbackParams,
   CSVRow,
   csvResponse
 ];
