@@ -6,10 +6,9 @@ import "@tensorflow/tfjs";
 import * as faceDetection from "@tensorflow-models/face-detection";
 
 let detector: faceDetection.FaceDetector | null = null;
+let reusableCanvas: OffscreenCanvas | null = null;
+let reusableCtx: OffscreenCanvasRenderingContext2D | null = null;
 const isTesting = import.meta.env.VITE_E2E_TESTING === 'true';
-
-
-console.log("✅ Face Detection Worker started");
 
 // Global error handler
 self.onerror = (err) => {
@@ -26,14 +25,12 @@ async function initializeModel() {
     if (isTesting) {
       await tf.setBackend("cpu");
       backendSet = true;
-      console.log("🧪 Testing mode → CPU backend");
     } else {
       // Try WebGL first
       try {
         const ok = await tf.setBackend("webgl");
         if (ok) {
           backendSet = true;
-          console.log("⚡ WebGL backend enabled");
         }
       } catch (err) {
         console.warn("⚠️ WebGL failed, falling back to CPU:", err);
@@ -45,14 +42,12 @@ async function initializeModel() {
         if (!ok) {
           throw new Error("Neither WebGL nor CPU backend is supported");
         }
-        console.log("🐢 CPU backend enabled (fallback)");
       }
     }
 
     await tf.ready();
 
     const activeBackend = tf.getBackend();
-    console.log(`🎯 Active backend: ${activeBackend}`);
 
     // Create detector
     detector = await faceDetection.createDetector(
@@ -65,7 +60,6 @@ async function initializeModel() {
     );
 
     self.postMessage({ type: "MODEL_READY", backend: activeBackend });
-    console.log("✅ Face detector ready");
   } catch (err) {
     console.error("❌ Model init failed:", err);
     self.postMessage({
@@ -76,27 +70,33 @@ async function initializeModel() {
 }
 
 async function detectFaces(imageBitmap: ImageBitmap) {
-  if (!detector) {
-    self.postMessage({ type: "ERROR", message: "Model not initialized" });
-    return;
-  }
-
-  const canvas = new OffscreenCanvas(
-    imageBitmap.width,
-    imageBitmap.height
-  );
-  const ctx = canvas.getContext("2d");
-
-  if (!ctx) {
-    self.postMessage({ type: "ERROR", message: "Canvas context unavailable" });
-    return;
-  }
-
-  ctx.drawImage(imageBitmap, 0, 0);
-
   try {
+    if (!detector) {
+      self.postMessage({ type: "ERROR", message: "Model not initialized" });
+      return;
+    }
+
+    if (
+      !reusableCanvas ||
+      reusableCanvas.width !== imageBitmap.width ||
+      reusableCanvas.height !== imageBitmap.height
+    ) {
+      reusableCanvas = new OffscreenCanvas(
+        imageBitmap.width,
+        imageBitmap.height
+      );
+      reusableCtx = reusableCanvas.getContext("2d");
+    }
+
+    if (!reusableCtx) {
+      self.postMessage({ type: "ERROR", message: "Canvas context unavailable" });
+      return;
+    }
+
+    reusableCtx.drawImage(imageBitmap, 0, 0);
+
     const faces = await detector.estimateFaces(
-      canvas as unknown as HTMLCanvasElement
+      reusableCanvas as unknown as HTMLCanvasElement
     );
 
     self.postMessage({
@@ -109,6 +109,9 @@ async function detectFaces(imageBitmap: ImageBitmap) {
       type: "ERROR",
       message: `Detection failed: ${String(err)}`,
     });
+  } finally {
+    // Always release GPU/RAM backing store for the transferred ImageBitmap
+    imageBitmap.close();
   }
 }
 
