@@ -6,6 +6,7 @@ import {
   ArrowRightIcon,
   AudioLinesIcon,
   BadgeCheckIcon,
+  BookOpenIcon,
   CheckCircle2Icon,
   HandIcon,
   InfoIcon,
@@ -119,7 +120,7 @@ import {
   type LessonItem,
   type LessonRef,
 } from './queries';
-import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
+import { TRACKS, forcedTrack, syllabusForTrack, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
 import { usePrimaryTouch } from '@/hooks/use-primary-touch';
 import {
   contentLockRefusal,
@@ -127,6 +128,7 @@ import {
   type LockedLevel,
 } from '@/features/content-lock/content-lock';
 import {
+  courseModeOf,
   studyModeLevel,
   studyModeRefusal,
   type StudyModeSource,
@@ -211,11 +213,17 @@ export function LessonPage({ track, ...ref }: LessonProps) {
     // Locked in both modes, so switching wouldn't help.
     return frame(<ContentLockedLesson lessonRef={ref} source={lockRefusal.source} />, true);
   }
+  // A strict link to a study-only lesson: a short notice, before anything that
+  // could start tracking or proctoring (the read itself moves nothing).
+  if (track === 'green' && lesson.isSuccess && lesson.data.strictMode?.enabled === false && lesson.data.studyMode?.allowed !== false) {
+    return frame(<StudyOnlyLesson lessonRef={ref} />, true);
+  }
   if (strictOnTouch) {
     return frame(
       <ContinueOnComputer
         lessonRef={ref}
-        studyAllowed={lesson.isSuccess && lesson.data.type !== 'QUIZ' && lesson.data.studyMode?.allowed !== false}
+        studyAllowed={lesson.isSuccess && lesson.data.studyMode?.allowed !== false}
+        isQuiz={lesson.data?.type === 'QUIZ'}
       />,
     );
   }
@@ -1656,6 +1664,8 @@ function LessonFrame({
   hideTrackSwitch?: boolean;
 }) {
   const other: Track = track === 'blue' ? 'green' : 'blue';
+  // A strict-only or study-only course has no other mode to switch to.
+  const singleMode = !!forcedTrack(courseModeOf(useCourseVersion(ref.versionId).data));
   const navigate = useNavigate();
   const [confirmExit, setConfirmExit] = useState(false);
   const [checkingDevice, setCheckingDevice] = useState(false);
@@ -1711,7 +1721,7 @@ function LessonFrame({
               <StethoscopeIcon />
             </Button>
           )}
-          {!hideTrackSwitch && (
+          {!hideTrackSwitch && !singleMode && (
             <Link
               to="/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId"
               params={ref}
@@ -1982,13 +1992,33 @@ function StrictOnlyQuiz({ lessonRef: ref }: { lessonRef: LessonRef }) {
   );
 }
 
+/** A strict-mode link to a lesson the instructor offers in study mode only. */
+function StudyOnlyLesson({ lessonRef: ref }: { lessonRef: LessonRef }) {
+  return (
+    <LessonEmpty
+      icon={<BookOpenIcon />}
+      title="This lesson is in study mode"
+      action={
+        <SwitchModeLink lessonRef={ref} track="blue">
+          Open in study mode
+        </SwitchModeLink>
+      }
+    >
+      Your instructor offers this lesson in study mode only, so it isn’t part of
+      your strict progress.
+    </LessonEmpty>
+  );
+}
+
 /** Strict mode on a phone or tablet: it only runs on a computer. */
 function ContinueOnComputer({
   lessonRef: ref,
   studyAllowed,
+  isQuiz = false,
 }: {
   lessonRef: LessonRef;
   studyAllowed: boolean;
+  isQuiz?: boolean;
 }) {
   return (
     <LessonEmpty
@@ -1997,7 +2027,7 @@ function ContinueOnComputer({
       action={
         studyAllowed ? (
           <SwitchModeLink lessonRef={ref} track="blue">
-            Open in study mode
+            {isQuiz ? 'Practise in study mode' : 'Open in study mode'}
           </SwitchModeLink>
         ) : (
           <Link
@@ -2012,7 +2042,9 @@ function ContinueOnComputer({
     >
       Strict mode, where your progress counts, works only on a computer.
       {studyAllowed
-        ? ' You can still watch this lesson here in study mode; it won’t count towards your progress.'
+        ? isQuiz
+          ? ' You can still practise this quiz here in study mode; practice doesn’t use your attempts or count towards your progress.'
+          : ' You can still watch this lesson here in study mode; it won’t count towards your progress.'
         : ''}
     </LessonEmpty>
   );

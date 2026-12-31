@@ -48,9 +48,9 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 7. v3: student modes and navigation
 
-- [ ] 7.1 Mode picker only for `courseMode: 'both'`: `useCourseTrack` forces the course's mode otherwise, `TrackSwitcher` not rendered, `?track=` of the other mode redirects; verify with specs for strict-only, study-only on a phone, and both modes
-- [ ] 7.2 Course page outline and counts per track: "Study mode only"/"Strict mode only" badges with links in the other track, hide no-mode lessons, counts per the v3/study-mode "Counts per mode" scenario, Continue skips unavailable lessons; replace `study-mode-quizzes.spec.tsx` with specs for the new rules
-- [ ] 7.3 Lesson page: short `StudyOnlyLesson` notice with one "Open in study mode" button for strict links to study-only lessons (no start/stop calls), study Previous/Next skip strict-only lessons, `ContinueOnComputer` offers study mode for study-allowed quizzes; verify with `lesson.spec.tsx`/`tracks.spec.tsx` cases asserting no tracking request is sent
+- [x] 7.1 Mode picker only for `courseMode: 'both'`: `useCourseTrack` forces the course's mode otherwise, `TrackSwitcher` not rendered, `?track=` of the other mode redirects; verify with specs for strict-only, study-only on a phone, and both modes
+- [x] 7.2 Course page outline and counts per track: "Study mode only"/"Strict mode only" badges with links in the other track, hide no-mode lessons, counts per the v3/study-mode "Counts per mode" scenario, Continue skips unavailable lessons; replace `study-mode-quizzes.spec.tsx` with specs for the new rules
+- [x] 7.3 Lesson page: short `StudyOnlyLesson` notice with one "Open in study mode" button for strict links to study-only lessons (no start/stop calls), study Previous/Next skip strict-only lessons, `ContinueOnComputer` offers study mode for study-allowed quizzes; verify with `lesson.spec.tsx`/`tracks.spec.tsx` cases asserting no tracking request is sent
 
 ## 8. v3: practice quizzes
 
