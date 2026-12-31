@@ -47,6 +47,8 @@ export interface CourseSection {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the module. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported to teachers). */
+  noModeAvailable?: boolean;
 }
 
 export interface CourseModule {
@@ -62,6 +64,8 @@ export interface CourseModule {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null means open unless a section or lesson says otherwise. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported to teachers). */
+  noModeAvailable?: boolean;
   sections: CourseSection[];
 }
 
