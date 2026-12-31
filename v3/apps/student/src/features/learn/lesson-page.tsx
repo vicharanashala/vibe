@@ -115,6 +115,7 @@ import {
   useCompleteItem,
   useCourseSettings,
   useLesson,
+  useStudyQuizResults,
   youtubeId,
   type DetectorSetting,
   type LessonItem,
@@ -139,7 +140,7 @@ import {
   type IncidentReportTarget,
   type ReportedIncident,
 } from './incident-reporter';
-import { useAfterQuizSubmit } from './quiz-api';
+import { useAfterPracticeSubmit, useAfterQuizSubmit } from './quiz-api';
 import { isLinearCourse, isOrderLocked } from './linear-progression';
 import { findNextLesson, type NextLesson } from './next-lesson';
 import { MODEL_CHECK_LABELS } from './proctoring/assets';
@@ -249,23 +250,25 @@ export function LessonPage({ track, ...ref }: LessonProps) {
     );
 
   const item = lesson.data!;
-  // Students get STUDY_MODE_QUIZ from the backend; instructors' study reads
-  // aren't refused, so the quiz case is caught here too.
-  if (track === 'blue' && item.type === 'QUIZ') return frame(<StrictOnlyQuiz lessonRef={ref} />);
-  const greenQuiz = track === 'green' && item.type === 'QUIZ';
-  if (!VIEWABLE.has(item.type) && !greenQuiz) {
+  // Students' study reads are refused by the backend where study mode is off;
+  // instructors' aren't, so that case is caught here too.
+  if (track === 'blue' && item.studyMode?.allowed === false)
+    return frame(<StudyModeDisabled lessonRef={ref} source={item.studyMode.source} />);
+  if (!VIEWABLE.has(item.type) && item.type !== 'QUIZ') {
     return frame(
       <Notice
         title={`${itemTypeMeta(item.type).label} lessons aren’t available here yet`}
         lessonRef={ref}
       >
         {track === 'blue'
-          ? 'Study mode is for watching and reading. Assessments are taken in strict mode on a computer.'
+          ? 'Study mode is for watching, reading and practising quizzes. Assessments are taken in strict mode on a computer.'
           : 'This version of the app can open videos and readings so far.'}
       </Notice>,
     );
   }
 
+  if (track === 'blue' && item.type === 'QUIZ')
+    return <BlueQuiz key={ref.itemId} lessonRef={ref} item={item} progress={progress} />;
   if (track === 'blue')
     return (
       <BlueLesson
@@ -1034,6 +1037,62 @@ function GreenQuiz({
             params: { courseId: ref.courseId, versionId: ref.versionId },
           })
         }
+      />
+    </LessonFrame>
+  );
+}
+
+/**
+ * Study-mode quiz: a practice attempt on any device, with no proctoring and no
+ * camera. It never uses strict attempts or moves strict progress, the current
+ * lesson or strict quiz state: a submission refreshes study progress only.
+ */
+function BlueQuiz({
+  lessonRef: ref,
+  item,
+  progress,
+}: {
+  lessonRef: LessonRef;
+  item: LessonItem;
+  progress: number;
+}) {
+  const navigate = useNavigate();
+  const afterPractice = useAfterPracticeSubmit(ref.courseId, ref.versionId);
+  const results = useStudyQuizResults(ref.courseId, ref.versionId);
+  const [answering, setAnswering] = useState(false);
+  const [lockedBy, setLockedBy] = useState<LockedLevel | null>(null);
+  const exit = () =>
+    navigate({
+      to: '/courses/$courseId/$versionId',
+      params: { courseId: ref.courseId, versionId: ref.versionId },
+    });
+
+  if (lockedBy) {
+    return (
+      <LessonFrame lessonRef={ref} track="blue" title={item.name} progress={progress} hideTrackSwitch>
+        <ContentLockedLesson lessonRef={ref} source={lockedBy} />
+      </LessonFrame>
+    );
+  }
+
+  return (
+    <LessonFrame
+      lessonRef={ref}
+      track="blue"
+      title={item.name}
+      progress={progress}
+      exitWarning={answering ? 'Your practice answers haven’t been submitted yet, so they’ll be lost.' : undefined}
+    >
+      <QuizRunner
+        mode="practice"
+        onAnsweringChange={setAnswering}
+        lessonRef={ref}
+        item={item}
+        practiceResult={results.data?.find((r) => r.quizId === ref.itemId)}
+        onPracticed={() => void afterPractice()}
+        onLocked={setLockedBy}
+        onPassed={exit}
+        onExit={exit}
       />
     </LessonFrame>
   );

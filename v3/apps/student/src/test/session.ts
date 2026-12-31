@@ -187,12 +187,18 @@ export function respond(path: string) {
       return ok(fixtures.registrationRejectedEmpty);
     case '/api/users/progress/courses/{courseId}/versions/{versionId}/study-progress':
       return ok(fixtures.studyProgress);
+    // No practice yet unless a test serves results.
+    case '/api/users/progress/courses/{courseId}/versions/{versionId}/study-quiz-results':
+      return ok([]);
     case '/api/quizzes/{itemId}/feedback/mine':
       return ok({ feedback: null });
     default:
       throw new Error(`No test fixture for GET ${path}`);
   }
 }
+
+/** The practice attempt id the default practice start returns. */
+export const PRACTICE_ID = '6ac67fde4ec7ef17228a7451';
 
 /** Writes: start returns a watch-time id like the backend; everything else succeeds empty. */
 export function respondPost(path: string) {
@@ -202,6 +208,12 @@ export function respondPost(path: string) {
     return ok({ watchItemId: 'watch-1' }, 201);
   if (path === '/api/quizzes/{quizId}/attempt') return ok(fixtures.quizAttempt);
   if (path === '/api/quizzes/{quizId}/attempt/{attemptId}/submit')
+    return ok(fixtures.quizSubmit);
+  // Practice draws and grades like a strict attempt (PracticeService reuses the
+  // same question drawing and grading), so it answers in the same shapes.
+  if (path === '/api/quizzes/{quizId}/practice')
+    return ok({ practiceId: PRACTICE_ID, questionRenderViews: fixtures.quizAttempt.questionRenderViews, details: fixtures.itemQuiz.item.details }, 201);
+  if (path === '/api/quizzes/{quizId}/practice/{practiceId}/submit')
     return ok(fixtures.quizSubmit);
   if (path === '/api/course/registration/version/{versionId}')
     return ok(fixtures.registrationSubmit, 201);

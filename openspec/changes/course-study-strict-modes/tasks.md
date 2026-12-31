@@ -54,8 +54,8 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 8. v3: practice quizzes
 
-- [ ] 8.1 Add `createPractice`/`submitPractice`/`useStudyQuizResults` in `quiz-api.ts`/`queries.ts`; give `QuizRunner` a `mode: 'strict' | 'practice'` prop (practice banner, no proctoring, "Practise again", full review) and render it from `BlueLesson` for quizzes; verify with `quiz.spec.tsx` cases: practice on a phone, no strict attempts left, review shows answers only when the quiz does
-- [ ] 8.2 Keep scores apart: practice submit invalidates only study queries and never calls `useAfterQuizSubmit`; study outline shows "Practice best x/y"; strict quiz intro shows only strict attempts; verify with specs for "Strict mode after practice", "Strict score not shown as practice" and "After practice"
+- [x] 8.1 Add `createPractice`/`submitPractice`/`useStudyQuizResults` in `quiz-api.ts`/`queries.ts`; give `QuizRunner` a `mode: 'strict' | 'practice'` prop (practice banner, no proctoring, "Practise again", full review) and render it from `BlueLesson` for quizzes; verify with `quiz.spec.tsx` cases: practice on a phone, no strict attempts left, review shows answers only when the quiz does
+- [x] 8.2 Keep scores apart: practice submit invalidates only study queries and never calls `useAfterQuizSubmit`; study outline shows "Practice best x/y"; strict quiz intro shows only strict attempts; verify with specs for "Strict mode after practice", "Strict score not shown as practice" and "After practice"
 
 ## 9. v3: separate progress numbers
 

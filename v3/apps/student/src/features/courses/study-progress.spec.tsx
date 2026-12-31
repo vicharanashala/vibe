@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderApp } from '@/test/render-app';
-import { api, fixtures, resetSession, signInStudent } from '@/test/session';
+import { api, fixtures, ok, resetSession, signInStudent } from '@/test/session';
 
 vi.mock('@/lib/firebase', () => import('@/test/session').then((m) => m.firebaseModule));
 vi.mock('firebase/auth', async (orig) => ({ ...(await orig<object>()), ...(await import('@/test/session')).firebaseAuthFns }));
@@ -58,5 +58,50 @@ describe('study progress', () => {
     expect((await screen.findAllByRole('progressbar', { name: 'Course progress' })).length).toBeGreaterThan(0);
     expect(screen.queryByRole('progressbar', { name: 'Study progress' })).not.toBeInTheDocument();
     expect(screen.queryByText(/videos & articles/)).not.toBeInTheDocument();
+  });
+});
+
+describe('practice scores in the study outline', () => {
+  const SECTION_ITEMS = '/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/items';
+  const VERSION = '/api/courses/versions/{versionId}';
+  const practised = { _id: 'quiz-practised', type: 'QUIZ', order: '0|c', isHidden: null, name: 'Practised quiz', isCompleted: false };
+  const strictPassed = { _id: 'quiz-strict', type: 'QUIZ', order: '0|d', isHidden: null, name: 'Strict-passed quiz', isCompleted: true };
+  const result = { quizId: practised._id, submissions: 2, bestScore: 4, latestScore: 4, maxScore: 5, firstPracticedAt: '2026-12-30T10:00:00.000Z', lastPracticedAt: '2026-12-30T11:00:00.000Z' };
+
+  function course(track: 'blue' | 'green') {
+    const version = { ...fixtures.courseVersion, modules: fixtures.courseVersion.modules.slice(0, 1) };
+    const fallback = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === VERSION) return ok(version);
+      if (p === SECTION_ITEMS) return ok([...fixtures.sectionItems, practised, strictPassed]);
+      // Covered: studied, practised, or completed in strict mode (backend/study-progress).
+      if (p === STUDY)
+        return ok({ ...fixtures.studyProgress, studiedItemIds: [...fixtures.studyProgress.studiedItemIds, practised._id, strictPassed._id], quizResults: [result] });
+      return fallback(p, ...rest);
+    });
+    localStorage.setItem(`vibe:track:${enrollment.courseVersionId}`, track);
+  }
+
+  it('shows “Practice best 4/5” for a practised quiz, marked as covered', async () => {
+    course('blue');
+    renderApp(coursePage);
+    const row = await screen.findByRole('link', { name: new RegExp(practised.name) });
+    expect(await within(row).findByText(/Practice best 4\/5/)).toBeInTheDocument();
+    expect(within(row).getByText('Practised')).toBeInTheDocument();
+  });
+
+  it('shows a quiz passed in strict mode as covered, with no practice score', async () => {
+    course('blue');
+    renderApp(coursePage);
+    const row = await screen.findByRole('link', { name: new RegExp(strictPassed.name) });
+    expect(within(row).getByText('Completed')).toBeInTheDocument();
+    expect(within(row).queryByText(/Practice best/)).not.toBeInTheDocument();
+  });
+
+  it('never shows practice scores in strict mode', async () => {
+    course('green');
+    renderApp(coursePage);
+    await screen.findByRole('link', { name: new RegExp(practised.name) });
+    expect(screen.queryByText(/Practice best/)).not.toBeInTheDocument();
   });
 });
