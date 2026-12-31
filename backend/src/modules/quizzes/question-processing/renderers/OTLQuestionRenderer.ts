@@ -3,19 +3,18 @@ import {ILotItem} from '#shared/interfaces/quiz.js';
 import {ParameterMap} from '../tag-parser/index.js';
 import {TagParser} from '../tag-parser/TagParser.js';
 import {BaseQuestionRenderer} from './BaseQuestionRenderer.js';
+import {fisherYatesShuffle} from '#quizzes/utils/functions/sanitizeAttemptForStudent.js';
 import {
   ILotItemRenderView,
   OTLQuestionRenderView,
 } from './interfaces/RenderViews.js';
 
 function toLotItemRenderView(item: ILotItem): ILotItemRenderView {
-  // const {explaination, ...rest} = item;
-  // return rest;
-   return {
+  // Intentionally omit `explaination` so student option payloads never carry answer explanations.
+  return {
     _id: item._id,
     text: item.text,
-    explaination: item.explaination   
-  };
+  } as ILotItemRenderView;
 }
 
 class OTLQuestionRenderer extends BaseQuestionRenderer {
@@ -46,7 +45,7 @@ class OTLQuestionRenderer extends BaseQuestionRenderer {
     }));
 
     // Shuffle the processed lot items
-    const shuffledLotItems = processedLotItems.sort(() => Math.random() - 0.5);
+    const shuffledLotItems = fisherYatesShuffle(processedLotItems);
 
     const renderedQuestionWithLotItems: OTLQuestionRenderView = {
       _id: renderedQuestion._id,

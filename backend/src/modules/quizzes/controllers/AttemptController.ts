@@ -44,6 +44,7 @@ import {getCourseAbility} from '#root/modules/courses/abilities/courseAbilities.
 import {createObjectCsvStringifier} from 'csv-writer';
 import {Response, Request} from 'express';
 import {hideExplanationForStartAttempt} from '../utils/functions/hideExplanationForStartAttempt.js';
+import {sanitizeGetAttemptResponse} from '../utils/functions/sanitizeAttemptForStudent.js';
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
 
@@ -375,7 +376,7 @@ class AttemptController {
       quizId,
       attemptId,
     );
-    return attempt as IAttempt;
+    return sanitizeGetAttemptResponse(attempt as IAttempt);
   }
 
   @Get('/:quizId/attempts/export')

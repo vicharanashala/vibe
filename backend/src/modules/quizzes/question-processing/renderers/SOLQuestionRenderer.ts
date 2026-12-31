@@ -3,19 +3,18 @@ import {ILotItem} from '#shared/interfaces/quiz.js';
 import {ParameterMap} from '../tag-parser/index.js';
 import {TagParser} from '../tag-parser/TagParser.js';
 import {BaseQuestionRenderer} from './BaseQuestionRenderer.js';
+import {fisherYatesShuffle} from '#quizzes/utils/functions/sanitizeAttemptForStudent.js';
 import {
   ILotItemRenderView,
   SOLQuestionRenderView,
 } from './interfaces/RenderViews.js';
 
 function toLotItemRenderView(item: ILotItem): ILotItemRenderView {
-  // const {explaination, ...rest} = item;
-  // return rest;
-   return {
+  // Intentionally omit `explaination` so student option payloads never carry answer explanations.
+  return {
     _id: item._id,
     text: item.text,
-    explaination: item.explaination   
-  };
+  } as ILotItemRenderView;
 }
 
 class SOLQuestionRenderer extends BaseQuestionRenderer {
@@ -35,12 +34,12 @@ class SOLQuestionRenderer extends BaseQuestionRenderer {
       ...renderedQuestion.incorrectLotItems.map(toLotItemRenderView),
     ];
 
-    //Shuffle lot items
-    let shuffledLotItems = lotItems.sort(() => Math.random() - 0.5);
+    // Unbiased Fisher-Yates shuffle
+    let shuffledLotItems = fisherYatesShuffle(lotItems);
 
     if (parameterMap) {
       // Process text in lot items using the tag parser
-      shuffledLotItems = lotItems.map(item => ({
+      shuffledLotItems = shuffledLotItems.map(item => ({
         ...item,
         text: this.tagParser.processText(item.text, parameterMap),
       }));
