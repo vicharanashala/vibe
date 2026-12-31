@@ -43,8 +43,8 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 6. v3: shared mode helpers and API
 
-- [ ] 6.1 Regenerate `@vibe/api` (`packages/api/openapi.json`, `src/schema.ts`) from the deployed backend; verify `tsc` passes
-- [ ] 6.2 In `features/study-mode/study-mode.ts` add `resolveModes` (course mode override, `'course'` source), `availableIn`, `availabilityOf`, and replace `hiddenInStudyMode`/`itemsForTrack` with the tagging version; `studyModeLevel('course')` returns "this course"; switch `next-lesson.ts` to the helper; verify with `study-mode.spec.tsx` and `next-lesson.spec.tsx` cases (strict-only course, study-only course, module override in a both course, no-mode item hidden, study-only skipped by next lesson)
+- [x] 6.1 Regenerate `@vibe/api` (`packages/api/openapi.json`, `src/schema.ts`) from the deployed backend; verify `tsc` passes
+- [x] 6.2 In `features/study-mode/study-mode.ts` add `resolveModes` (course mode override, `'course'` source), `availableIn`, `availabilityOf`, and replace `hiddenInStudyMode`/`itemsForTrack` with the tagging version; `studyModeLevel('course')` returns "this course"; switch `next-lesson.ts` to the helper; verify with `study-mode.spec.tsx` and `next-lesson.spec.tsx` cases (strict-only course, study-only course, module override in a both course, no-mode item hidden, study-only skipped by next lesson)
 
 ## 7. v3: student modes and navigation
 

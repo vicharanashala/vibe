@@ -1,5 +1,6 @@
 import { visibleInOrder, type CourseVersion, type SectionItem } from '@/features/courses/queries';
 import { resolveContentLock } from '@/features/content-lock/content-lock';
+import { availableIn, courseModeOf, resolveModes } from '@/features/study-mode/study-mode';
 
 import { isOrderLocked } from './linear-progression';
 import type { LessonRef } from './queries';
@@ -13,8 +14,9 @@ export interface NextLesson {
 /**
  * The lesson after `ref` in course order that the student can open in strict
  * mode, or null when there is none. Skips what the backend would refuse or never
- * serves in strict mode: hidden, removed from strict mode, locked by the
- * instructor, or not reached yet in a linear course.
+ * serves in strict mode: hidden, not available in strict mode (study mode only,
+ * by its own setting or the course mode), locked by the instructor, or not
+ * reached yet in a linear course.
  */
 export async function findNextLesson({
   ref,
@@ -30,6 +32,7 @@ export async function findNextLesson({
   currentItemId: string | undefined;
   loadItems: (moduleId: string, sectionId: string) => Promise<SectionItem[]>;
 }): Promise<NextLesson | null> {
+  const courseMode = courseModeOf(version);
   const sections = visibleInOrder(version.modules).flatMap((module) =>
     visibleInOrder(module.sections).map((section) => ({ module, section })),
   );
@@ -50,7 +53,7 @@ export async function findNextLesson({
     }
     const next = items.find(
       (item) =>
-        (item.strictModeEnabled ?? section.strictModeEnabled ?? module.strictModeEnabled ?? true) &&
+        availableIn(resolveModes(item, section, module, courseMode), 'green') &&
         !resolveContentLock(item, section, module).locked &&
         !isOrderLocked({ linear, alreadyDone: Boolean(item.isCompleted), itemId: item._id, currentItemId }),
     );

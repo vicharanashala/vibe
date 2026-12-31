@@ -3,6 +3,7 @@ import { unwrap } from '@vibe/api';
 import { useCallback, useState } from 'react';
 
 import { courseKeys, visibleInOrder, type CourseVersion, type SectionItem } from '@/features/courses/queries';
+import { courseModeOf, itemsForTrack, type TrackItem } from '@/features/study-mode/study-mode';
 import { api } from '@/lib/api';
 
 /**
@@ -92,4 +93,18 @@ export function useFlatSyllabus(version: CourseVersion | undefined) {
     ? []
     : sections.flatMap((s, i) => visibleInOrder(results[i].data ?? []).map((item) => ({ ...item, ...s })));
   return { items, pending };
+}
+
+/**
+ * A whole-course item list for `track`: lessons in neither mode dropped, the
+ * rest tagged with `availableHere` (their own, section, module and course
+ * settings), in syllabus order.
+ */
+export function syllabusForTrack(version: CourseVersion | undefined, items: FlatItem[], track: Track): TrackItem<FlatItem>[] {
+  const courseMode = courseModeOf(version);
+  const modules = new Map((version?.modules ?? []).map((m) => [m.moduleId, m]));
+  return itemsForTrack(items, track, (item) => {
+    const module = modules.get(item.moduleId);
+    return { module, section: module?.sections.find((s) => s.sectionId === item.sectionId), courseMode };
+  });
 }
