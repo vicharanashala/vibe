@@ -1638,10 +1638,8 @@ class ProgressService extends BaseService {
           videoEndTimeInSeconds - videoStartTimeInSeconds;
 
         // Security Rule
-        // - Must have watched at least 15% of the video
-        // OR
-        // - If the video is long, must have watched at least 30 seconds
-        const minimumRequired = Math.min(totalVideoDuration * 0.15, 30);
+        // - Must have watched at least 95% of the video
+        const minimumRequired = totalVideoDuration * 0.95;
 
         return adjustedDuration >= minimumRequired;
 
