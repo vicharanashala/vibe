@@ -1,4 +1,9 @@
-import { courseVersionStatus, ICourseVersion } from '#root/shared/interfaces/models.js';
+import {
+  COURSE_MODES,
+  CourseMode,
+  courseVersionStatus,
+  ICourseVersion,
+} from '#root/shared/interfaces/models.js';
 import {
   IsEmpty,
   IsNotEmpty,
@@ -406,6 +411,18 @@ class CourseVersionDataResponse {
   })
   supportLink?: string;
 
+  @IsOptional()
+  @IsIn(COURSE_MODES)
+  @JSONSchema({
+    description:
+      "Which modes the course is offered in. 'strict' or 'study' overrides every module, section and item mode setting; a version saved without one reads as 'both'.",
+    type: 'string',
+    enum: [...COURSE_MODES],
+    example: 'both',
+    readOnly: true,
+  })
+  courseMode?: CourseMode;
+
   @JSONSchema({
     description: 'Creation timestamp',
     example: '2023-10-01T12:00:00Z',
@@ -637,6 +654,41 @@ class UpdateCourseVersionStatusParams{
   versionStatus: courseVersionStatus;
 }
 
+class UpdateCourseModeParams {
+  @JSONSchema({
+    title: 'Version ID',
+    description: 'ID of the course version to update',
+    type: 'string',
+  })
+  @IsMongoId()
+  @IsString()
+  versionId: string;
+}
+
+class UpdateCourseModeBody {
+  @JSONSchema({
+    description:
+      "'both' (default) offers every lesson per its own module, section and item settings; 'strict' or 'study' makes the whole course that one mode, keeping but ignoring the lower settings.",
+    type: 'string',
+    enum: [...COURSE_MODES],
+    example: 'strict',
+  })
+  @IsIn(COURSE_MODES)
+  courseMode: CourseMode;
+}
+
+class UpdateCourseModeResponse {
+  @JSONSchema({description: 'ID of the course version', type: 'string'})
+  versionId: string;
+
+  @JSONSchema({
+    description: 'The course mode now stored',
+    type: 'string',
+    enum: [...COURSE_MODES],
+  })
+  courseMode: CourseMode;
+}
+
 export {
   CreateCourseVersionBody,
   GetCourseVersionWatchTimeParams,
@@ -653,6 +705,9 @@ export {
   CreateCourseVersionResponse,
   UpdateCourseVersionStatusBody,
   UpdateCourseVersionStatusParams,
+  UpdateCourseModeParams,
+  UpdateCourseModeBody,
+  UpdateCourseModeResponse,
   ReadCourseVersionCohortsParams,
   CohortsQuery,
   CohortResponse,

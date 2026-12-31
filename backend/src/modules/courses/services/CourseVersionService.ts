@@ -603,6 +603,9 @@ export class CourseVersionService extends BaseService {
         description: existingVersion.description,
         supportLink: existingVersion.supportLink,
         totalItems: existingVersion.totalItems,
+        ...(existingVersion.courseMode
+          ? {courseMode: existingVersion.courseMode}
+          : {}),
         modules: [],
         createdAt: new Date(),
         updatedAt: new Date(),

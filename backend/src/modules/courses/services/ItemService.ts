@@ -52,12 +52,12 @@ import {
   ProgressRepository,
   QuestionType,
   resolveProctoringDetectors,
-  resolveStudyMode,
+  resolveModes,
   IResolvedStudyMode,
-  resolveStrictMode,
   IResolvedStrictMode,
   IModule,
 } from '#root/shared/index.js';
+import {locateItem} from '#courses/utils/locateItem.js';
 import { USERS_TYPES } from '#root/modules/users/types.js';
 import { ProgressService } from '#root/modules/users/services/ProgressService.js';
 import { QUIZZES_TYPES } from '#root/modules/quizzes/types.js';
@@ -571,30 +571,28 @@ export class ItemService extends BaseService {
   }
 
   /**
-   * Effective study-mode value for an item: its own ItemsGroup-ref setting,
-   * then its section's, then its module's (see resolveStudyMode). Allowed
-   * when the item can't be placed in the version, as with nothing set.
+   * Effective study-mode and strict-mode values for an item: the course mode
+   * first, then its own ItemsGroup-ref setting, its section's and its
+   * module's (see resolveModes). The item is placed on the server from its
+   * ItemsGroup (locateItem), never from the request's module/section ids.
+   * Both modes on, from `default` (or the course mode of `courseVersion`),
+   * when the item can't be placed in a version.
    */
   private async _resolveItemModes(
-    courseVersion: {modules?: Module[] | IModule[]} | null | undefined,
-    moduleId: string | undefined,
-    sectionId: string | undefined,
+    courseVersion: ICourseVersion | null | undefined,
     itemId: string,
   ): Promise<{studyMode: IResolvedStudyMode; strictMode: IResolvedStrictMode}> {
-    const module = courseVersion?.modules?.find(
-      m => m.moduleId?.toString() === moduleId,
+    const place = await locateItem(
+      {itemRepo: this.itemRepo, courseRepo: this.courseRepo},
+      itemId,
+      courseVersion,
     );
-    const section = module?.sections?.find(
-      sec => sec.sectionId?.toString() === sectionId,
+    return resolveModes(
+      place?.ref,
+      place?.section,
+      place?.module,
+      (place?.version ?? courseVersion)?.courseMode,
     );
-    const itemsGroup = section?.itemsGroupId
-      ? await this.itemRepo.readItemsGroup(section.itemsGroupId.toString())
-      : null;
-    const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
-    return {
-      studyMode: resolveStudyMode(ref, section, module),
-      strictMode: resolveStrictMode(ref, section, module),
-    };
   }
 
   /**
@@ -653,8 +651,6 @@ export class ItemService extends BaseService {
     if (enrollment.role !== 'STUDENT') {
       const {studyMode, strictMode} = await this._resolveItemModes(
         await this.courseRepo.readVersion(versionId),
-        moduleId,
-        sectionId,
         itemId,
       );
       return {
@@ -743,8 +739,6 @@ export class ItemService extends BaseService {
 
     const {studyMode, strictMode} = await this._resolveItemModes(
       courseVersion,
-      moduleId,
-      sectionId,
       itemId,
     );
 

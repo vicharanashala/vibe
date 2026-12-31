@@ -1,11 +1,18 @@
-import { IAdminSkip, IProgress, IWatchTime } from '#shared/interfaces/models.js';
-import { IAttempt } from '#quizzes/interfaces/grading.js';
-import { injectable, inject } from 'inversify';
-import { Collection, ObjectId, ClientSession } from 'mongodb';
-import { MongoDatabase } from '../MongoDatabase.js';
-import { GLOBAL_TYPES } from '#root/types.js';
-import { BadRequestError, InternalServerError } from 'routing-controllers';
-import { ActiveUserDto, Course, CourseVersion, VideoUserAnalytics, VideoUserAnalyticsResponse } from '#root/modules/courses/classes/index.js';
+import {IAdminSkip, IProgress, IWatchTime} from '#shared/interfaces/models.js';
+import {IAttempt} from '#quizzes/interfaces/grading.js';
+import {injectable, inject} from 'inversify';
+import {Collection, ObjectId, ClientSession} from 'mongodb';
+import {MongoDatabase} from '../MongoDatabase.js';
+import {strictModeEnabledExpr} from '../strictModeExpr.js';
+import {GLOBAL_TYPES} from '#root/types.js';
+import {BadRequestError, InternalServerError} from 'routing-controllers';
+import {
+  ActiveUserDto,
+  Course,
+  CourseVersion,
+  VideoUserAnalytics,
+  VideoUserAnalyticsResponse,
+} from '#root/modules/courses/classes/index.js';
 
 type CurrentProgress = Pick<
   IProgress,
@@ -1789,17 +1796,11 @@ class ProgressRepository {
                   {$eq: ['$itemsGroup.items.isDeleted', true]},
                   {
                     $eq: [
-                      {
-                        $ifNull: [
-                          '$itemsGroup.items.strictModeEnabled',
-                          {
-                            $ifNull: [
-                              '$modules.sections.strictModeEnabled',
-                              {$ifNull: ['$modules.strictModeEnabled', true]},
-                            ],
-                          },
-                        ],
-                      },
+                      strictModeEnabledExpr({
+                        item: '$itemsGroup.items.strictModeEnabled',
+                        section: '$modules.sections.strictModeEnabled',
+                        module: '$modules.strictModeEnabled',
+                      }),
                       false,
                     ],
                   },

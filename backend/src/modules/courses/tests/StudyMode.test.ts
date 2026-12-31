@@ -478,6 +478,21 @@ describe('Study mode', () => {
       expect(await progressOf(studentId)).toEqual(before);
     }, 90000);
 
+    it('places the item on the server: another section id in the URL does not bypass a disallowing section', async () => {
+      await seedCourse();
+      const open = sectionId;
+      await addVideo(open);
+      const closed = await addSection();
+      const video = await addVideo(closed);
+      const {token} = await enrollStudent();
+      await putSection(false, 'test-token', closed).expect(200);
+
+      const res = await readLesson(video, token, true, open);
+      expect(res.status).toBe(403);
+      expect(res.body.name).toBe('STUDY_MODE_DISABLED');
+      expect(res.body.details).toEqual({source: 'section'});
+    }, 90000);
+
     it('refuses a quiz in study mode', async () => {
       await seedCourse();
       const quiz = await addQuiz();

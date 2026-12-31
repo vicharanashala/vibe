@@ -15,6 +15,7 @@ import {
   NotFoundError,
 } from 'routing-controllers';
 import {
+  CourseMode,
   ContentLockSource,
   IResolvedContentLock,
   IResolvedStudyMode,
@@ -44,6 +45,7 @@ type Node = {
   isDeleted?: boolean;
 };
 type VersionLike = {
+  courseMode?: CourseMode | null;
   modules?: (Node & {
     moduleId?: unknown;
     sections?: (Node & {sectionId?: unknown; itemsGroupId?: unknown})[];
@@ -84,7 +86,7 @@ export function lessonsOf(
           moduleId: String(m.moduleId),
           sectionId: String(s.sectionId),
           type: String(ref.type),
-          studyMode: resolveStudyMode(ref, s, m),
+          studyMode: resolveStudyMode(ref, s, m, version?.courseMode),
           lock: resolveContentLock(ref, s, m),
         });
       }

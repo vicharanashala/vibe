@@ -89,3 +89,39 @@ describe('resolveStrictMode', () => {
     ).toEqual({enabled: true, source: 'item'});
   });
 });
+
+describe('resolveStrictMode with a course mode', () => {
+  it("reads a missing or 'both' course mode as the item > section > module chain", () => {
+    for (const courseMode of [undefined, null, 'both'] as const) {
+      expect(resolveStrictMode({}, {}, {}, courseMode)).toEqual({
+        enabled: true,
+        source: 'default',
+      });
+      expect(
+        resolveStrictMode({}, {strictModeEnabled: false}, {}, courseMode),
+      ).toEqual({enabled: false, source: 'section'});
+    }
+  });
+
+  it("puts every item in strict mode in a 'strict' course, from course", () => {
+    expect(
+      resolveStrictMode(
+        {strictModeEnabled: false},
+        {strictModeEnabled: false},
+        {strictModeEnabled: false},
+        'strict',
+      ),
+    ).toEqual({enabled: true, source: 'course'});
+  });
+
+  it("takes every item out of strict mode in a 'study' course, from course", () => {
+    expect(
+      resolveStrictMode(
+        {strictModeEnabled: true},
+        {strictModeEnabled: true},
+        {strictModeEnabled: true},
+        'study',
+      ),
+    ).toEqual({enabled: false, source: 'course'});
+  });
+});
