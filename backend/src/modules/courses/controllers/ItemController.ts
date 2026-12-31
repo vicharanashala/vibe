@@ -102,6 +102,11 @@ import {
   StrictModeBody,
 } from '../classes/validators/StrictModeValidators.js';
 import {
+  AvailabilityBody,
+  ItemAvailabilityResponse,
+  NoModeAvailableErrorResponse,
+} from '../classes/validators/AvailabilityValidators.js';
+import {
   ContentLockBody,
   ItemContentLockResponse,
 } from '../classes/validators/ContentLockValidators.js';
@@ -1434,6 +1439,81 @@ Accessible to:
       },
       changes: {
         after: {strictModeEnabled: body.strictModeEnabled},
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+
+    return result;
+  }
+
+  @OpenAPI({
+    summary: "Set this item's availability (study mode, strict mode or both)",
+    description: `Sets the item's own study-mode and strict-mode settings at once from one value: inherit (clears both, follow its section and module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+Accessible to:
+- Instructors, managers, and teaching assistants of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put('/versions/:versionId/items/:itemId/availability')
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(ItemAvailabilityResponse, {
+    description: 'Item availability updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(ItemNotFoundErrorResponse, {
+    description: 'Item not found',
+    statusCode: 404,
+  })
+  @ResponseSchema(NoModeAvailableErrorResponse, {
+    description:
+      'NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode',
+    statusCode: 409,
+  })
+  async updateAvailability(
+    @Params() params: ItemProctoringParams,
+    @Body() body: AvailabilityBody,
+    @Ability(getItemAbility) {ability, user},
+    @Req() req: Request,
+  ) {
+    const {versionId, itemId} = params;
+    const itemResource = subject('Item', {versionId: versionId});
+    if (!ability.can(ItemActions.Modify, itemResource)) {
+      throw new ForbiddenError(
+        'You do not have permission to modify this item',
+      );
+    }
+
+    const {before, ...result} = await this.itemService.updateItemAvailability(
+      versionId,
+      itemId,
+      body.mode,
+    );
+
+    setAuditTrail(req, {
+      category: AuditCategory.ITEM,
+      action: AuditAction.ITEM_UPDATE_AVAILABILITY,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        itemId: ObjectId.createFromHexString(itemId),
+      },
+      changes: {
+        before,
+        after: {
+          mode: body.mode,
+          studyModeEnabled: result.studyModeEnabled,
+          strictModeEnabled: result.strictModeEnabled,
+        },
       },
       outcome: {
         status: OutComeStatus.SUCCESS,

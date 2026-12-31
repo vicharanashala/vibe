@@ -20,6 +20,7 @@ import {
 } from 'routing-controllers';
 import { Course, Module } from '../classes/index.js';
 import {
+  CourseMode,
   courseVersionStatus,
   ICourse,
   ICourseVersion,
@@ -51,6 +52,12 @@ import { InviteService } from '#root/modules/notifications/index.js';
 import { NOTIFICATIONS_TYPES } from '#root/modules/notifications/types.js';
 import { HP_SYSTEM_TYPES } from '#root/modules/hpSystem/types.js';
 import { CohortRepository } from '#root/modules/hpSystem/repositories/providers/mongodb/cohortsRepository.js';
+import {ProgressService} from '#root/modules/users/services/ProgressService.js';
+import {EnrollmentRepository} from '#root/shared/database/providers/mongo/repositories/EnrollmentRepository.js';
+import {
+  assertEveryNodeHasAMode,
+  resolvesToNoMode,
+} from '../utils/modeAvailability.js';
 @injectable()
 export class CourseVersionService extends BaseService {
   constructor(
@@ -79,6 +86,12 @@ export class CourseVersionService extends BaseService {
 
     @inject(HP_SYSTEM_TYPES.cohortRepository)
     private readonly cohortRepository: CohortRepository,
+
+    @inject(USERS_TYPES.ProgressService)
+    private readonly progressService: ProgressService,
+
+    @inject(GLOBAL_TYPES.EnrollmentRepo)
+    private readonly enrollmentRepo: EnrollmentRepository,
 
     @inject(GLOBAL_TYPES.Database)
     private readonly database: MongoDatabase,
@@ -266,6 +279,26 @@ export class CourseVersionService extends BaseService {
             );
             return { ...module, sections: visibleSections };
           });
+      } else {
+        // Teachers see which modules and sections were saved in neither mode
+        // before the at-least-one-mode rule existed (design D2); items are
+        // marked in the section item list.
+        readVersion.modules = readVersion.modules.map(module => ({
+          ...module,
+          ...(resolvesToNoMode(
+            undefined,
+            undefined,
+            module,
+            readVersion.courseMode,
+          )
+            ? {noModeAvailable: true}
+            : {}),
+          sections: (module.sections || []).map(section =>
+            resolvesToNoMode(undefined, section, module, readVersion.courseMode)
+              ? {...section, noModeAvailable: true}
+              : section,
+          ),
+        }));
       }
 
       // Frontend is making multiple API calls when we are randomizing modules and sections.
@@ -875,6 +908,61 @@ export class CourseVersionService extends BaseService {
 
     const totalDuration = durations.reduce((sum, duration) => sum + duration, 0);
     return totalDuration / durations.length;
+  }
+
+  /**
+   * Sets the course version's course mode (spec backend/strict-mode "Teachers
+   * set the course mode"). Module, section and item settings are never
+   * touched, so going back to 'both' restores them; that switch is checked
+   * for nodes it would leave in neither mode. Recomputes strict totals and
+   * every enrolled student's strict progress. Returns the mode before.
+   */
+  async updateCourseMode(
+    versionId: string,
+    courseMode: CourseMode,
+  ): Promise<{courseId: string; before: CourseMode; courseMode: CourseMode}> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const version = await this.courseRepo.readVersion(versionId, session);
+      if (!version) throw new NotFoundError(`Version ${versionId} not found.`);
+
+      const before: CourseMode = version.courseMode ?? 'both';
+      version.courseMode = courseMode;
+      // Only 'both' can leave a node without a mode (it re-activates the
+      // lower settings); the check is a no-op for 'strict' and 'study'.
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
+      version.updatedAt = new Date();
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const {totalItems, itemCounts} =
+        await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+      version.totalItems = totalItems;
+      version.itemCounts = itemCounts;
+      await this.courseRepo.updateVersion(versionId, version, session);
+
+      const courseId = version.courseId.toString();
+      const enrollments = await this.enrollmentRepo.getByCourseVersion(
+        courseId,
+        versionId,
+        session,
+      );
+      await this.progressService.recomputeStrictEnrollmentProgress(
+        enrollments,
+        courseId,
+        versionId,
+        totalItems,
+        session,
+      );
+      return {courseId, before, courseMode};
+    });
   }
 
   async updateCourseVersionStatus(

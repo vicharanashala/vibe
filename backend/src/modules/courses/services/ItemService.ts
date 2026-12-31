@@ -73,6 +73,13 @@ import { QuestionService } from '#root/modules/quizzes/services/QuestionService.
 import { QuestionFactory } from '#root/modules/quizzes/classes/index.js';
 import { QuestionProcessor } from '#root/modules/quizzes/question-processing/QuestionProcessor.js';
 import { CourseSettingService, SETTING_TYPES, TimeSlotService } from '#root/modules/setting/index.js';
+import {
+  applySetting,
+  assertEveryNodeHasAMode,
+  resolvesToNoMode,
+  Availability,
+  availabilitySettings,
+} from '#courses/utils/modeAvailability.js';
 
 @injectable()
 export class ItemService extends BaseService {
@@ -384,11 +391,12 @@ export class ItemService extends BaseService {
     userId: string,
     cohortId?: string
   ): Promise<ItemRef[]> {
-    const { itemsGroup } = await this._getVersionModuleSectionAndItemsGroup(
-      versionId,
-      moduleId,
-      sectionId,
-    );
+    const {itemsGroup, module, section} =
+      await this._getVersionModuleSectionAndItemsGroup(
+        versionId,
+        moduleId,
+        sectionId,
+      );
 
     const course = await this.courseRepo.readVersion(versionId);
     if (!course) {
@@ -541,6 +549,14 @@ export class ItemService extends BaseService {
 
       //   return {...item, isCompleted: false};
       // });
+    }
+
+    // Teachers see which items were saved in neither mode before the
+    // at-least-one-mode rule existed, so they can fix them (design D2).
+    for (const item of itemsGroup.items) {
+      if (resolvesToNoMode(item, section, module, course.courseMode)) {
+        Object.assign(item, {noModeAvailable: true});
+      }
     }
 
     console.log(
@@ -1311,6 +1327,13 @@ export class ItemService extends BaseService {
       } else {
         ref.studyModeEnabled = studyModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(
+        this.itemRepo,
+        version,
+        session,
+        itemsGroup,
+      );
       await this.itemRepo.updateItemsGroup(
         itemsGroup._id.toString(),
         itemsGroup,
@@ -1366,6 +1389,13 @@ export class ItemService extends BaseService {
       } else {
         ref.strictModeEnabled = strictModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(
+        this.itemRepo,
+        version,
+        session,
+        itemsGroup,
+      );
       await this.itemRepo.updateItemsGroup(
         itemsGroup._id.toString(),
         itemsGroup,
@@ -1394,6 +1424,102 @@ export class ItemService extends BaseService {
       );
 
       return {itemId, strictModeEnabled};
+    });
+  }
+
+  /**
+   * Sets both of this item's own mode settings from one "Available in" value
+   * (design D2) in one transaction, after the at-least-one-mode check. Stored
+   * on the item's ItemsGroup ref. Recomputes strict counts and progress when
+   * the strict setting changes.
+   */
+  public async updateItemAvailability(
+    versionId: string,
+    itemId: string,
+    mode: Availability,
+  ): Promise<{
+    itemId: string;
+    studyModeEnabled: boolean | null;
+    strictModeEnabled: boolean | null;
+    before: {
+      studyModeEnabled: boolean | null;
+      strictModeEnabled: boolean | null;
+    };
+  }> {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+        itemId,
+        session,
+      );
+      const version = itemsGroup
+        ? await this.courseRepo.readVersion(versionId, session)
+        : null;
+      const inVersion = version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === itemsGroup._id?.toString(),
+        ),
+      );
+      const ref = inVersion
+        ? itemsGroup.items.find(i => i._id?.toString() === itemId)
+        : undefined;
+      if (!ref || !version) {
+        throw new NotFoundError(
+          `Item ${itemId} not found in version ${versionId}.`,
+        );
+      }
+
+      const before = {
+        studyModeEnabled: ref.studyModeEnabled ?? null,
+        strictModeEnabled: ref.strictModeEnabled ?? null,
+      };
+      const after = availabilitySettings(mode);
+      applySetting(ref as any, 'studyModeEnabled', after.studyModeEnabled);
+      applySetting(ref as any, 'strictModeEnabled', after.strictModeEnabled);
+      await assertEveryNodeHasAMode(
+        this.itemRepo,
+        version,
+        session,
+        itemsGroup,
+      );
+      await this.itemRepo.updateItemsGroup(
+        itemsGroup._id.toString(),
+        itemsGroup,
+        session,
+      );
+
+      if (before.strictModeEnabled !== after.strictModeEnabled) {
+        const {totalItems, itemCounts} =
+          await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+        version.totalItems = totalItems;
+        version.itemCounts = itemCounts;
+        version.updatedAt = new Date();
+        await this.courseRepo.updateVersion(versionId, version, session);
+
+        const courseId = version.courseId.toString();
+        const enrollments = await this.enrollmentRepo.getByCourseVersion(
+          courseId,
+          versionId,
+          session,
+        );
+        await this.progressService.recomputeStrictEnrollmentProgress(
+          enrollments,
+          courseId,
+          versionId,
+          totalItems,
+          session,
+        );
+      }
+
+      return {itemId, ...after, before};
     });
   }
 

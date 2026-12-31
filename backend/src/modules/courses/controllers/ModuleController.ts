@@ -39,6 +39,11 @@ import { subject } from '@casl/ability';
 import {StudyModeBody} from '../classes/validators/StudyModeValidators.js';
 import {StrictModeBody} from '../classes/validators/StrictModeValidators.js';
 import {ContentLockBody} from '../classes/validators/ContentLockValidators.js';
+import {
+  AvailabilityBody,
+  ItemAvailabilityResponse,
+  NoModeAvailableErrorResponse,
+} from '../classes/validators/AvailabilityValidators.js';
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
 import {
@@ -447,6 +452,77 @@ Accessible to:
     });
 
     return {version: instanceToPlain(updated)};
+  }
+
+  @OpenAPI({
+    summary: "Set this module's availability (study mode, strict mode or both)",
+    description: `Sets the module's study-mode and strict-mode settings at once from one value: inherit (clears both), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+Accessible to:
+- Instructors or managers of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put('/versions/:versionId/modules/:moduleId/availability')
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(ModuleDataResponse, {
+    description: 'Module availability updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(ModuleNotFoundErrorResponse, {
+    description: 'Module not found',
+    statusCode: 404,
+  })
+  @ResponseSchema(NoModeAvailableErrorResponse, {
+    description:
+      'NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode',
+    statusCode: 409,
+  })
+  async updateAvailability(
+    @Params() params: VersionModuleParams,
+    @Body() body: AvailabilityBody,
+    @Ability(getCourseVersionAbility) {ability, user},
+    @Req() req: Request,
+  ) {
+    const {versionId, moduleId} = params;
+
+    const courseVersionSubject = subject('CourseVersion', {versionId});
+    if (!ability.can(CourseVersionActions.Modify, courseVersionSubject)) {
+      throw new ForbiddenError(
+        'You do not have permission to update modules in this course version',
+      );
+    }
+
+    const {version, before, after} =
+      await this.service.updateModuleAvailability(
+        versionId,
+        moduleId,
+        body.mode,
+      );
+
+    setAuditTrail(req, {
+      category: AuditCategory.MODULE,
+      action: AuditAction.MODULE_UPDATE_AVAILABILITY,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseId: ObjectId.createFromHexString(version.courseId.toString()),
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        moduleId: ObjectId.createFromHexString(moduleId),
+      },
+      changes: {before, after: {mode: body.mode, ...after}},
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+
+    return {version: instanceToPlain(version)};
   }
 
   @OpenAPI({

@@ -679,6 +679,7 @@ class UpdateCourseModeBody {
 
 class UpdateCourseModeResponse {
   @JSONSchema({description: 'ID of the course version', type: 'string'})
+  @IsString()
   versionId: string;
 
   @JSONSchema({
@@ -686,6 +687,7 @@ class UpdateCourseModeResponse {
     type: 'string',
     enum: [...COURSE_MODES],
   })
+  @IsIn(COURSE_MODES)
   courseMode: CourseMode;
 }
 
@@ -734,6 +736,9 @@ export const COURSEVERSION_VALIDATORS = [
   CreateCourseVersionResponse,
   UpdateCourseVersionStatusBody,
   UpdateCourseVersionStatusParams,
+  UpdateCourseModeParams,
+  UpdateCourseModeBody,
+  UpdateCourseModeResponse,
   ReadCourseVersionCohortsParams,
   CohortsQuery,
   CohortResponse,
