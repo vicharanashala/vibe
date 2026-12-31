@@ -3,6 +3,7 @@ import {
   EarIcon,
   FastForwardIcon,
   FocusIcon,
+  GraduationCapIcon,
   HandIcon,
   ImageOffIcon,
   ListOrderedIcon,
@@ -15,14 +16,25 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import { useCourseVersion } from '@/features/courses/queries';
 import { useCourseSettings } from '@/features/learn/queries';
+import { courseModeOf, type CourseMode } from '@/features/study-mode/study-mode';
 import { cn } from '@/lib/utils';
 
-import { useUpdateCourseSettings } from './queries';
+import { describeNoModeNodes, noModeNodes, useSetCourseMode, useUpdateCourseSettings } from './queries';
 import { ErrorText } from './studio-ui';
+
+/** The course mode choices; a missing value is "both". */
+export const COURSE_MODES: { value: CourseMode; label: string }[] = [
+  { value: 'both', label: 'Both modes (default)' },
+  { value: 'strict', label: 'Strict mode only' },
+  { value: 'study', label: 'Study mode only' },
+];
 
 /** Mirrors the backend's ProctoringComponent enum order exactly (ISettingRepository.ts). */
 export const DETECTORS: { key: string; label: string; description: string; icon: LucideIcon; implemented: boolean }[] = [
@@ -40,6 +52,14 @@ export const DETECTORS: { key: string; label: string; description: string; icon:
 export function CourseProctoring({ courseId, versionId }: { courseId: string; versionId: string }) {
   const settings = useCourseSettings(courseId, versionId);
   const update = useUpdateCourseSettings(courseId, versionId);
+  // The course mode lives on the course version and is saved through its own
+  // endpoint, never the settings PUT (which replaces the whole settings object).
+  const version = useCourseVersion(versionId);
+  const setCourseMode = useSetCourseMode(versionId);
+  const [modeChoice, setModeChoice] = useState<CourseMode | null>(null);
+  const savedMode = courseModeOf(version.data);
+  const currentMode = modeChoice ?? savedMode;
+  const modeDirty = currentMode !== savedMode;
   const [toggles, setToggles] = useState<Record<string, boolean> | null>(null);
   const [linearToggle, setLinearToggle] = useState<boolean | null>(null);
   const [seekForwardToggle, setSeekForwardToggle] = useState<boolean | null>(null);
@@ -55,14 +75,35 @@ export function CourseProctoring({ courseId, versionId }: { courseId: string; ve
   const savedSeekForward = settings.data?.settings.seekForwardEnabled ?? false;
   const currentSeekForward = seekForwardToggle ?? savedSeekForward;
 
-  const dirty =
+  const settingsDirty =
     DETECTORS.some((d) => current[d.key] !== saved[d.key]) ||
     currentLinear !== savedLinear ||
     currentSeekForward !== savedSeekForward;
+  const dirty = settingsDirty || modeDirty;
+  const saving = update.isPending || setCourseMode.isPending;
   const enabledCount = DETECTORS.filter((d) => current[d.key]).length;
 
   function save() {
     if (!settings.data) return;
+    if (modeDirty) {
+      // Back to the saved value either way: the version refetches on success,
+      // and a refused change keeps what was saved.
+      setCourseMode
+        .mutateAsync(currentMode)
+        .then(() => {
+          if (!settingsDirty) toast.success('Course mode saved.');
+        })
+        .catch((e: Error) => {
+          const nodes = noModeNodes(e);
+          toast.error(
+            nodes
+              ? `The course mode wasn’t saved: ${describeNoModeNodes(nodes)} would be left in neither study nor strict mode.`
+              : `The course mode wasn’t saved: ${e.message}`,
+          );
+        })
+        .finally(() => setModeChoice(null));
+    }
+    if (!settingsDirty) return;
     const { proctors: _proctors, ...rest } = settings.data.settings;
     update.mutate(
       {
@@ -83,12 +124,13 @@ export function CourseProctoring({ courseId, versionId }: { courseId: string; ve
   }
 
   function discard() {
+    setModeChoice(null);
     setToggles(null);
     setLinearToggle(null);
     setSeekForwardToggle(null);
   }
 
-  if (settings.isPending) return <Skeleton className="h-96 rounded-2xl" />;
+  if (settings.isPending || version.isPending) return <Skeleton className="h-96 rounded-2xl" />;
   if (settings.isError) return <ErrorText error={settings.error} />;
 
   return (
@@ -148,6 +190,39 @@ export function CourseProctoring({ courseId, versionId }: { courseId: string; ve
               />
             </label>
           </li>
+          <li className="flex items-start gap-4 px-5 py-4">
+            <span
+              className={cn(
+                'grid size-10 shrink-0 place-items-center rounded-xl',
+                currentMode === 'both' ? 'bg-muted text-muted-foreground' : 'bg-blush text-blush-foreground',
+              )}
+            >
+              <GraduationCapIcon className="size-5" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span id="course-mode-label" className="block text-sm font-medium">
+                Course mode
+              </span>
+              <span className="block text-sm text-muted-foreground">
+                Which modes students can use. Strict mode only or study mode only applies to the whole course; module, section and lesson settings are kept and apply again when you go back to both.
+              </span>
+              <RadioGroup
+                aria-labelledby="course-mode-label"
+                value={currentMode}
+                onValueChange={(v) => setModeChoice(v as CourseMode)}
+                className="mt-3 gap-2"
+              >
+                {COURSE_MODES.map((m) => (
+                  <Field key={m.value} orientation="horizontal">
+                    <RadioGroupItem value={m.value} id={`course-mode-${m.value}`} />
+                    <FieldLabel htmlFor={`course-mode-${m.value}`} className="font-normal">
+                      {m.label}
+                    </FieldLabel>
+                  </Field>
+                ))}
+              </RadioGroup>
+            </span>
+          </li>
         </ul>
       </div>
 
@@ -190,11 +265,11 @@ export function CourseProctoring({ courseId, versionId }: { courseId: string; ve
         <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card/95 px-5 py-3 shadow-lg backdrop-blur">
           {update.isError ? <ErrorText error={update.error} /> : <p className="text-sm text-muted-foreground">You have unsaved changes.</p>}
           <div className="flex gap-2">
-            <Button variant="outline" onClick={discard} disabled={update.isPending}>
+            <Button variant="outline" onClick={discard} disabled={saving}>
               Discard
             </Button>
-            <Button onClick={save} disabled={update.isPending || !dirty}>
-              {update.isPending && <Spinner className="size-4" />}
+            <Button onClick={save} disabled={saving || !dirty}>
+              {saving && <Spinner className="size-4" />}
               Save changes
             </Button>
           </div>

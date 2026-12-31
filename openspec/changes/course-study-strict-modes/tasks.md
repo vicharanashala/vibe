@@ -63,10 +63,10 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 10. v3: Studio controls
 
-- [ ] 10.1 Add a "Course mode" choice (shadcn `RadioGroup` or `Select`: "Both modes (default)", "Strict mode only", "Study mode only") to the "Course progression" section of `CourseProctoring` in `course-proctoring.tsx`, saved with a new `useSetCourseMode` (`PUT .../mode`), not through the settings PUT; verify with a `studio-course-mode.spec.tsx` (save, failure toast, linear progression untouched)
-- [ ] 10.2 In `course-content.tsx` replace `StudyModeSubmenu`/`StrictModeSubmenu` with one `AvailabilitySubmenu` ("Same as <parent> (currently X)", "Both modes", "Study mode only", "Strict mode only") using a new `useSetAvailability`; "Study mode only"/"Strict mode only" badges with "(inherited)"; all controls disabled with "This course is strict mode only"/"study mode only" in single-mode courses while showing stored choices; 409 reverts with a sonner toast naming the nodes; "No mode" badge for `noModeAvailable`; verify by rewriting `studio-study-mode.spec.tsx` and `studio-strict-mode.spec.tsx` into `studio-availability.spec.tsx` covering every v3/study-mode Studio scenario
-- [ ] 10.3 People tab headers "Strict progress" / "Study progress"; verify by extending `studio-people-study.spec.tsx`
-- [ ] 10.4 Run the full v3 checks (vitest, tsc, nx lint and typecheck) and `openspec validate --all --strict`; capture before/after screenshots for the PR
+- [x] 10.1 Add a "Course mode" choice (shadcn `RadioGroup` or `Select`: "Both modes (default)", "Strict mode only", "Study mode only") to the "Course progression" section of `CourseProctoring` in `course-proctoring.tsx`, saved with a new `useSetCourseMode` (`PUT .../mode`), not through the settings PUT; verify with a `studio-course-mode.spec.tsx` (save, failure toast, linear progression untouched)
+- [x] 10.2 In `course-content.tsx` replace `StudyModeSubmenu`/`StrictModeSubmenu` with one `AvailabilitySubmenu` ("Same as <parent> (currently X)", "Both modes", "Study mode only", "Strict mode only") using a new `useSetAvailability`; "Study mode only"/"Strict mode only" badges with "(inherited)"; all controls disabled with "This course is strict mode only"/"study mode only" in single-mode courses while showing stored choices; 409 reverts with a sonner toast naming the nodes; "No mode" badge for `noModeAvailable`; verify by rewriting `studio-study-mode.spec.tsx` and `studio-strict-mode.spec.tsx` into `studio-availability.spec.tsx` covering every v3/study-mode Studio scenario
+- [x] 10.3 People tab headers "Strict progress" / "Study progress"; verify by extending `studio-people-study.spec.tsx`
+- [x] 10.4 Run the full v3 checks (vitest, tsc, nx lint and typecheck) and `openspec validate --all --strict`; capture before/after screenshots for the PR
 
 ## Workflow follow-up
 

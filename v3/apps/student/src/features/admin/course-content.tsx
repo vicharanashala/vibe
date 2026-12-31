@@ -17,7 +17,6 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
-  ShieldCheckIcon,
   SparklesIcon,
   TrashIcon,
   VideoIcon,
@@ -51,7 +50,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { useCourseVersion, useSectionItems, type CourseModule, type CourseSection } from '@/features/courses/queries';
 import { resolveContentLock, type ContentLockNode } from '@/features/content-lock/content-lock';
-import { resolveStudyMode, type StudyModeNode } from '@/features/study-mode/study-mode';
+import { availabilityOf, courseModeOf, type Availability, type EffectiveAvailability, type ModeNode } from '@/features/study-mode/study-mode';
 import { cn } from '@/lib/utils';
 
 import { DragHandle, LINEAR_REORDER_HINT, SortableList, draggingClass, stepPosition, useSortableRow, type Position } from './arrange';
@@ -65,9 +64,10 @@ import {
   useMoveSection,
   useDeleteModule,
   useDeleteSection,
+  describeNoModeNodes,
+  noModeNodes,
+  useSetAvailability,
   useSetContentLock,
-  useSetStrictMode,
-  useSetStudyMode,
   useUpdateModule,
   useUpdateSection,
   type StudyModeTarget,
@@ -308,8 +308,7 @@ function ModuleBlock({
           <p className="text-[11px] font-semibold tracking-wider text-primary uppercase">
             Module {String(index + 1).padStart(2, '0')}
             {module.isHidden && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-muted-foreground normal-case">Hidden</span>}
-            <StudyModeBadge node={module} parents={[]} className="ml-2 normal-case" />
-            <StrictModeBadge node={module} parents={[]} className="ml-2 normal-case" />
+            <AvailabilityBadge versionId={versionId} node={module} parents={[]} className="ml-2 normal-case" />
             <LockBadge node={module} parents={[]} className="ml-2 normal-case" />
           </p>
           <h3 className="mt-0.5 font-aleo text-lg leading-snug break-words">{module.name}</h3>
@@ -323,8 +322,7 @@ function ModuleBlock({
           onAdd={{ label: 'Add section', run: () => setAddingSection({}) }}
           arrange={{ step, isFirst, isLast, insert: onInsert, noun: 'module', lockedReason }}
           onDelete={() => setDeleting(true)}
-          studyMode={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
-          strictMode={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
+          availability={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
           contentLock={{ target: { level: 'module', versionId, moduleId: module.moduleId }, node: module, parents: [] }}
         />
       </div>
@@ -451,8 +449,7 @@ function SectionBlock({
         <p className="min-w-0 flex-1 truncate text-sm font-medium">
           {section.name}
           {section.isHidden && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">Hidden</span>}
-          <StudyModeBadge node={section} parents={[module]} className="ml-2" />
-          <StrictModeBadge node={section} parents={[module]} className="ml-2" />
+          <AvailabilityBadge versionId={versionId} node={section} parents={[module]} className="ml-2" />
           <LockBadge node={section} parents={[module]} className="ml-2" />
         </p>
         <InsertButton label={`Add a section below ${section.name}`} onClick={() => onInsert('below')} />
@@ -461,8 +458,7 @@ function SectionBlock({
           onEdit={() => setEditing(true)}
           arrange={{ step, isFirst, isLast, insert: onInsert, noun: 'section', lockedReason }}
           onDelete={() => setDeleting(true)}
-          studyMode={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
-          strictMode={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
+          availability={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
           contentLock={{ target: { level: 'section', versionId, moduleId, sectionId: section.sectionId }, node: section, parents: [module] }}
         />
       </div>
@@ -608,8 +604,7 @@ function LessonRow({
       )}
       <span className="hidden text-xs text-muted-foreground sm:inline">{t.label}</span>
       {item.isOptional && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">Optional</span>}
-      <StudyModeBadge node={item} parents={[section, module]} />
-      <StrictModeBadge node={item} parents={[section, module]} />
+      <AvailabilityBadge versionId={versionId} node={item} parents={[section, module]} />
       <LockBadge node={item} parents={[section, module]} />
       <AddLessonMenu
         courseId={courseId}
@@ -624,12 +619,7 @@ function LessonRow({
         onEdit={editable ? onOpen : undefined}
         onDelete={onDelete}
         arrange={{ ...arrange, insertLesson: addLesson, noun: 'lesson' }}
-        studyMode={{
-          target: { level: 'item', versionId, moduleId, sectionId, itemId: item._id },
-          node: item,
-          parents: [section, module],
-        }}
-        strictMode={{
+        availability={{
           target: { level: 'item', versionId, moduleId, sectionId, itemId: item._id },
           node: item,
           parents: [section, module],
@@ -769,8 +759,7 @@ function RowMenu({
   onAdd,
   onDelete,
   arrange,
-  studyMode,
-  strictMode,
+  availability,
   contentLock,
 }: {
   label: string;
@@ -778,8 +767,7 @@ function RowMenu({
   onAdd?: { label: string; run: () => void };
   onDelete?: () => void;
   arrange?: RowArrange;
-  studyMode?: StudyModeMenuProps;
-  strictMode?: StrictModeMenuProps;
+  availability?: AvailabilityMenuProps;
   contentLock?: ContentLockMenuProps;
 }) {
   return (
@@ -817,12 +805,11 @@ function RowMenu({
             <DropdownMenuSeparator />
           </>
         )}
-        {studyMode && <StudyModeSubmenu {...studyMode} />}
-        {strictMode && <StrictModeSubmenu {...strictMode} />}
+        {availability && <AvailabilitySubmenu {...availability} />}
         {contentLock && <ContentLockSubmenu {...contentLock} />}
         {onDelete && (
           <>
-            {(onEdit || onAdd || studyMode || strictMode) && <DropdownMenuSeparator />}
+            {(onEdit || onAdd || availability) && <DropdownMenuSeparator />}
             <DropdownMenuItem variant="destructive" onClick={onDelete}>
               <TrashIcon /> Delete
             </DropdownMenuItem>
@@ -834,151 +821,115 @@ function RowMenu({
 }
 
 // ---------------------------------------------------------------------------
-// Study mode
+// Availability: study mode, strict mode or both
 // ---------------------------------------------------------------------------
 
+const AVAILABILITY_LABEL: Record<EffectiveAvailability, string> = {
+  both: 'Both modes',
+  study: 'Study mode only',
+  strict: 'Strict mode only',
+  none: 'No mode',
+};
+
 /**
- * What a node inherits when it has no setting of its own: its parents
- * (nearest first — section then module for an item), or allowed at the top.
+ * The level "Same as …" names: the nearest parent with a setting of its own
+ * (where the inherited value comes from), else the nearest parent, else the
+ * course. `parents` are nearest first: section then module for a lesson.
  */
-function inheritedStudyMode(parents: StudyModeNode[]) {
-  const [nearest, outer] = parents;
-  if (parents.length === 2) return resolveStudyMode(undefined, nearest, outer);
-  if (parents.length === 1) return resolveStudyMode(undefined, undefined, nearest);
-  return resolveStudyMode(undefined, undefined, undefined);
+function parentLevel(parents: ModeNode[]): 'section' | 'module' | 'course' {
+  const levels = parents.length === 2 ? (['section', 'module'] as const) : parents.length === 1 ? (['module'] as const) : [];
+  const own = levels.find((_, i) => parents[i].studyModeEnabled != null || parents[i].strictModeEnabled != null);
+  return own ?? levels[0] ?? 'course';
+}
+
+/** "This course is strict mode only" in a single-mode course, else nothing. */
+function singleModeNote(versionMode: ReturnType<typeof courseModeOf>) {
+  return versionMode === 'both' ? undefined : `This course is ${versionMode} mode only`;
 }
 
 /**
- * "Study mode off" when off here or inherited off ("(inherited)"), and "Study
- * mode on" only where a node turns it back on inside something that's off.
- * Nothing when study mode is simply allowed by default.
+ * "Study mode only" / "Strict mode only" where a node ends up in one mode,
+ * "(inherited)" when that comes from a parent, and "No mode" for legacy nodes
+ * saved in neither. Nothing for both modes, and nothing in a single-mode
+ * course (every control says what the course is instead).
  */
-function StudyModeBadge({ node, parents, className }: { node: StudyModeNode; parents: StudyModeNode[]; className?: string }) {
-  const own = node.studyModeEnabled ?? null;
-  const inherited = inheritedStudyMode(parents);
-  if (own === false)
+function AvailabilityBadge({
+  versionId,
+  node,
+  parents,
+  className,
+}: {
+  versionId: string;
+  node: ModeNode & { noModeAvailable?: boolean };
+  parents: ModeNode[];
+  className?: string;
+}) {
+  const courseMode = courseModeOf(useCourseVersion(versionId).data);
+  if (courseMode !== 'both') return null;
+  const { effective, inherited } = availabilityOf(node, parents);
+  if (node.noModeAvailable || effective === 'none')
     return (
-      <Badge variant="secondary" className={className}>
-        Study mode off
+      <Badge variant="destructive" className={className}>
+        No mode
       </Badge>
     );
-  if (own === true && !inherited.allowed)
-    return (
-      <Badge variant="outline" className={className}>
-        Study mode on
-      </Badge>
-    );
-  if (own === null && !inherited.allowed)
-    return (
-      <Badge variant="outline" className={cn('text-muted-foreground', className)}>
-        Study mode off (inherited)
-      </Badge>
-    );
-  return null;
-}
-
-type StudyModeMenuProps = { target: StudyModeTarget; node: StudyModeNode; parents: StudyModeNode[] };
-const STUDY_VALUE = { inherit: null, on: true, off: false } as const;
-
-/** Inherit / On / Off for a module's, section's or lesson's study mode. Shows the saved value only. */
-function StudyModeSubmenu({ target, node, parents }: StudyModeMenuProps) {
-  const setStudyMode = useSetStudyMode();
-  const own = node.studyModeEnabled ?? null;
-  const current = own === null ? 'inherit' : own ? 'on' : 'off';
-  const inherited = inheritedStudyMode(parents).allowed ? 'on' : 'off';
-  const choose = (value: string) => {
-    if (value === current || !(value in STUDY_VALUE)) return;
-    // mutateAsync, not mutate's onError: picking an option closes (unmounts)
-    // this menu, and TanStack Query skips per-call callbacks after unmount.
-    setStudyMode
-      .mutateAsync({ target, value: STUDY_VALUE[value as keyof typeof STUDY_VALUE] })
-      .catch((e: Error) => toast.error(`Study mode wasn’t saved: ${e.message}`));
-  };
+  if (effective === 'both') return null;
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <GraduationCapIcon /> Study mode
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-56">
-        <DropdownMenuRadioGroup value={current} onValueChange={choose}>
-          <DropdownMenuRadioItem closeOnClick value="inherit">Inherit ({inherited})</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem closeOnClick value="on">On: students may study it on any device</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem closeOnClick value="off">Off: strict mode only</DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+    <Badge variant={inherited ? 'outline' : 'secondary'} className={cn(inherited && 'text-muted-foreground', className)}>
+      {AVAILABILITY_LABEL[effective]}
+      {inherited && ' (inherited)'}
+    </Badge>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Strict mode
-// ---------------------------------------------------------------------------
+type AvailabilityMenuProps = { target: StudyModeTarget; node: ModeNode; parents: ModeNode[] };
+const AVAILABILITY_VALUES: readonly Availability[] = ['inherit', 'both', 'study', 'strict'];
 
-type StrictModeNode = { strictModeEnabled?: boolean | null };
-
-function resolveStrictMode(item: StrictModeNode | undefined, section: StrictModeNode | undefined, module: StrictModeNode | undefined) {
-  if (item?.strictModeEnabled != null) return { enabled: item.strictModeEnabled };
-  if (section?.strictModeEnabled != null) return { enabled: section.strictModeEnabled };
-  if (module?.strictModeEnabled != null) return { enabled: module.strictModeEnabled };
-  return { enabled: true };
-}
-
-function inheritedStrictMode(parents: StrictModeNode[]) {
-  const [nearest, outer] = parents;
-  if (parents.length === 2) return resolveStrictMode(undefined, nearest, outer);
-  if (parents.length === 1) return resolveStrictMode(undefined, undefined, nearest);
-  return resolveStrictMode(undefined, undefined, undefined);
-}
-
-function StrictModeBadge({ node, parents, className }: { node: StrictModeNode; parents: StrictModeNode[]; className?: string }) {
-  const own = node.strictModeEnabled ?? null;
-  const inherited = inheritedStrictMode(parents);
-  if (own === false)
-    return (
-      <Badge variant="secondary" className={className}>
-        Removed from strict mode
-      </Badge>
-    );
-  if (own === true && !inherited.enabled)
-    return (
-      <Badge variant="outline" className={className}>
-        In strict mode
-      </Badge>
-    );
-  if (own === null && !inherited.enabled)
-    return (
-      <Badge variant="outline" className={cn('text-muted-foreground', className)}>
-        Removed from strict mode (inherited)
-      </Badge>
-    );
-  return null;
-}
-
-type StrictModeMenuProps = { target: StudyModeTarget; node: StrictModeNode; parents: StrictModeNode[] };
-const STRICT_VALUE = { inherit: null, on: true, off: false } as const;
-
-/** Inherit / On / Off for a module's, section's or lesson's strict mode. Shows the saved value only. */
-function StrictModeSubmenu({ target, node, parents }: StrictModeMenuProps) {
-  const setStrictMode = useSetStrictMode();
-  const own = node.strictModeEnabled ?? null;
-  const current = own === null ? 'inherit' : own ? 'on' : 'off';
-  const inherited = inheritedStrictMode(parents).enabled ? 'on' : 'off';
+/**
+ * One "Available in" choice per module, section or lesson, saved in one
+ * request: "Same as <parent> (currently X)", "Both modes", "Study mode only"
+ * or "Strict mode only" (never neither). Shows the saved value only; a refused
+ * save leaves it and says which lesson would have been left in no mode. In a
+ * single-mode course the choices stay visible but can't be changed.
+ */
+function AvailabilitySubmenu({ target, node, parents }: AvailabilityMenuProps) {
+  const setAvailability = useSetAvailability();
+  const courseMode = courseModeOf(useCourseVersion(target.versionId).data);
+  const disabledNote = singleModeNote(courseMode);
+  const { choice, parent } = availabilityOf(node, parents);
   const choose = (value: string) => {
-    if (value === current || !(value in STRICT_VALUE)) return;
-    setStrictMode
-      .mutateAsync({ target, value: STRICT_VALUE[value as keyof typeof STRICT_VALUE] })
-      .catch((e: Error) => toast.error(`Strict mode wasn’t saved: ${e.message}`));
+    if (disabledNote || value === choice || !AVAILABILITY_VALUES.includes(value as Availability)) return;
+    // mutateAsync, not mutate's onError: picking an option closes (unmounts)
+    // this menu, and TanStack Query skips per-call callbacks after unmount.
+    setAvailability.mutateAsync({ target, mode: value as Availability }).catch((e: Error) => {
+      const nodes = noModeNodes(e);
+      toast.error(
+        nodes
+          ? `Not saved: ${describeNoModeNodes(nodes)} would be left in neither study nor strict mode.`
+          : `Availability wasn’t saved: ${e.message}`,
+      );
+    });
   };
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
-        <ShieldCheckIcon /> Strict mode
+        <GraduationCapIcon /> Available in
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-64">
-        <DropdownMenuRadioGroup value={current} onValueChange={choose}>
-          <DropdownMenuRadioItem closeOnClick value="inherit">Inherit ({inherited})</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem closeOnClick value="on">On: counts towards strict progress</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem closeOnClick value="off">Off: removed from strict mode</DropdownMenuRadioItem>
+      <DropdownMenuSubContent className="w-72">
+        {disabledNote && <p className="px-2 py-1.5 text-xs text-muted-foreground">{disabledNote}.</p>}
+        <DropdownMenuRadioGroup value={choice ?? ''} onValueChange={choose}>
+          <DropdownMenuRadioItem closeOnClick value="inherit" disabled={!!disabledNote}>
+            Same as {parentLevel(parents)} (currently {AVAILABILITY_LABEL[parent]})
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem closeOnClick value="both" disabled={!!disabledNote}>
+            Both modes
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem closeOnClick value="study" disabled={!!disabledNote}>
+            Study mode only
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem closeOnClick value="strict" disabled={!!disabledNote}>
+            Strict mode only
+          </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuSubContent>
     </DropdownMenuSub>

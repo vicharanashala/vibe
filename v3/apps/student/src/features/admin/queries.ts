@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { unwrap } from '@vibe/api';
+import { ApiError, unwrap } from '@vibe/api';
+import type { Availability, CourseMode } from '@/features/study-mode/study-mode';
 
 import { api } from '@/lib/api';
 import { toId } from '@/features/learn/quiz-api';
@@ -244,27 +245,35 @@ export type StudyModeTarget =
   | { level: 'section'; versionId: string; moduleId: string; sectionId: string }
   | { level: 'item'; versionId: string; moduleId: string; sectionId: string; itemId: string };
 
-export function useSetStudyMode() {
+// ---- Availability (study mode, strict mode or both) ----
+
+
+/**
+ * Set a module's, section's or lesson's "Available in" value; both stored
+ * settings are written in one request (`inherit` clears both). The backend
+ * refuses with 409 NO_MODE_AVAILABLE when a lesson would be left in no mode.
+ */
+export function useSetAvailability() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ target, value }: { target: StudyModeTarget; value: boolean | null }) => {
-      const body = { studyModeEnabled: value };
+    mutationFn: async ({ target, mode }: { target: StudyModeTarget; mode: Availability }) => {
+      const body = { mode };
       if (target.level === 'module')
         return unwrap(
-          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/study-mode', {
+          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/availability', {
             params: { path: { versionId: target.versionId, moduleId: target.moduleId } },
             body,
           }),
         );
       if (target.level === 'section')
         return unwrap(
-          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/study-mode', {
+          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/availability', {
             params: { path: { versionId: target.versionId, moduleId: target.moduleId, sectionId: target.sectionId } },
             body,
           }),
         );
       return unwrap(
-        await api.PUT('/api/courses/versions/{versionId}/items/{itemId}/study-mode', {
+        await api.PUT('/api/courses/versions/{versionId}/items/{itemId}/availability', {
           params: { path: { versionId: target.versionId, itemId: target.itemId } },
           body,
         }),
@@ -275,50 +284,48 @@ export function useSetStudyMode() {
         void queryClient.invalidateQueries({
           queryKey: courseKeys.sectionItems(target.versionId, target.moduleId, target.sectionId),
         });
-      else invalidateVersion(queryClient, target.versionId);
+      // Strict-mode changes move the version's totalItems/itemCounts.
+      invalidateVersion(queryClient, target.versionId);
     },
   });
 }
 
-// ---- Strict mode ----
-
-export type StrictModeTarget = StudyModeTarget;
-
-export function useSetStrictMode() {
+/**
+ * Set the course mode (PUT …/versions/:versionId/mode), saved on its own,
+ * never through the course-settings PUT (which replaces the whole settings
+ * object). Lower settings are kept: going back to both restores them.
+ */
+export function useSetCourseMode(versionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ target, value }: { target: StrictModeTarget; value: boolean | null }) => {
-      const body = { strictModeEnabled: value };
-      if (target.level === 'module')
-        return unwrap(
-          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/strict-mode', {
-            params: { path: { versionId: target.versionId, moduleId: target.moduleId } },
-            body,
-          }),
-        );
-      if (target.level === 'section')
-        return unwrap(
-          await api.PUT('/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/strict-mode', {
-            params: { path: { versionId: target.versionId, moduleId: target.moduleId, sectionId: target.sectionId } },
-            body,
-          }),
-        );
-      return unwrap(
-        await api.PUT('/api/courses/versions/{versionId}/items/{itemId}/strict-mode', {
-          params: { path: { versionId: target.versionId, itemId: target.itemId } },
-          body,
+    mutationFn: async (courseMode: CourseMode) =>
+      unwrap(
+        await api.PUT('/api/courses/versions/{versionId}/mode', {
+          params: { path: { versionId } },
+          body: { courseMode },
         }),
-      );
-    },
-    onSuccess: (_data, { target }) => {
-      if (target.level === 'item')
-        void queryClient.invalidateQueries({
-          queryKey: courseKeys.sectionItems(target.versionId, target.moduleId, target.sectionId),
-        });
-      // Removing or restoring strict-mode items changes version totalItems.
-      invalidateVersion(queryClient, target.versionId);
+      ),
+    onSuccess: (_data, courseMode) => {
+      // Show the saved mode at once; the refetch brings the recomputed counts.
+      queryClient.setQueryData(courseKeys.version(versionId), (old: object | undefined) => (old ? { ...old, courseMode } : old));
+      invalidateVersion(queryClient, versionId);
+      void queryClient.invalidateQueries({ queryKey: ['section-items', versionId] });
     },
   });
+}
+
+/** The nodes a 409 NO_MODE_AVAILABLE names, or undefined for any other error. */
+export function noModeNodes(error: unknown): { level: 'module' | 'section' | 'item'; id: string; name: string }[] | undefined {
+  if (!(error instanceof ApiError) || error.status !== 409) return undefined;
+  const body = error.body as { name?: string; details?: { nodes?: { level: 'module' | 'section' | 'item'; id: string; name: string }[] } } | null;
+  return body?.name === 'NO_MODE_AVAILABLE' ? (body.details?.nodes ?? []) : undefined;
+}
+
+/** "“Intro” and 2 more" — the lessons a refused save would have left in no mode. */
+export function describeNoModeNodes(nodes: { name: string }[]): string {
+  if (nodes.length === 0) return 'a lesson';
+  const [first, ...rest] = nodes;
+  return rest.length ? `“${first.name}” and ${rest.length} more` : `“${first.name}”`;
 }
 
 // ---- Modules ----

@@ -20,17 +20,19 @@ function cellUnder(table: HTMLElement, row: HTMLElement, heading: string) {
 }
 
 describe('Studio People: study progress', () => {
-  it('shows each student’s study percentage next to progress, and a dash for staff', async () => {
+  it('shows each student’s study percentage next to strict progress, labelled apart, and a dash for staff', async () => {
     renderApp(`/admin/courses/${SAMPLE.courseId}/${SAMPLE.versionId}?tab=people`);
     const table = await screen.findByRole('table');
-    expect(within(table).getByRole('columnheader', { name: 'Study' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Study progress' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: /^Strict progress/ })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: /^(Progress|Study)$/ })).not.toBeInTheDocument();
 
     const [student, staff] = studio.enrollments.enrollments;
     const studentRow = (await within(table).findByText(student.user.email)).closest('tr')!;
-    expect(cellUnder(table, studentRow, 'Study')).toHaveTextContent(`${student.studyProgress!.percentStudied}%`);
-    expect(cellUnder(table, studentRow, 'Progress')).toHaveTextContent(`${student.progress}%`);
+    expect(cellUnder(table, studentRow, 'Study progress')).toHaveTextContent(`${student.studyProgress!.percentStudied}%`);
+    expect(cellUnder(table, studentRow, 'Strict progress')).toHaveTextContent(`${student.progress}%`);
 
     const staffRow = within(table).getByText(staff.user.email).closest('tr')!;
-    expect(cellUnder(table, staffRow, 'Study')).toHaveTextContent('—');
+    expect(cellUnder(table, staffRow, 'Study progress')).toHaveTextContent('—');
   });
 });

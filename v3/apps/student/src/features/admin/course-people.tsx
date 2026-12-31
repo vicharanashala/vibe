@@ -359,7 +359,7 @@ export function CoursePeople({
                     className="hidden md:table-cell"
                     hint={
                       <Hint
-                        label="Progress"
+                        label="Strict progress"
                         text="Lessons completed in strict mode. This is the course progress used for completion and certificates."
                       />
                     }
@@ -368,13 +368,13 @@ export function CoursePeople({
                       className="size-2 rounded-full bg-emerald-500"
                       aria-hidden
                     />
-                    Progress
+                    Strict progress
                   </SortHead>
                   <TableHead className="hidden md:table-cell">
                     <HeadWithHint
-                      label="Study"
+                      label="Study progress"
                       dot="bg-sky-500"
-                      hint="Videos and articles the student studied in study mode or completed in strict mode. Doesn’t count towards completion."
+                      hint="Lessons the student studied or practised in study mode, or completed in strict mode, out of those study mode offers. Doesn’t count towards completion."
                     />
                   </TableHead>
                   {/* Everyone listed is active; with cohorts shown, the room goes to those. */}
@@ -457,7 +457,7 @@ export function CoursePeople({
                       {e.role === 'STUDENT' && e.studyProgress ? (
                         <div
                           className="flex w-28 items-center gap-2"
-                          title={`${e.studyProgress.studiedItems} of ${e.studyProgress.totalItems} videos & articles`}
+                          title={`${e.studyProgress.studiedItems} of ${e.studyProgress.totalItems} lessons in study mode`}
                         >
                           <Progress
                             value={e.studyProgress.percentStudied}
