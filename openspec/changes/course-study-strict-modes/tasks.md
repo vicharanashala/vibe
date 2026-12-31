@@ -59,7 +59,7 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 9. v3: separate progress numbers
 
-- [ ] 9.1 Course page and course cards show "Strict progress" and "Study progress" labelled separately (only one in single-mode courses), outline marks practised quizzes as covered; verify with `v3/study-progress` scenario specs
+- [x] 9.1 Course page and course cards show "Strict progress" and "Study progress" labelled separately (only one in single-mode courses), outline marks practised quizzes as covered; verify with `v3/study-progress` scenario specs
 
 ## 10. v3: Studio controls
 

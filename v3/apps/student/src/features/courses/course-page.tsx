@@ -16,7 +16,7 @@ import { availableIn, courseModeOf, itemsForTrack, resolveModes, type ModeNode, 
 import { TRACKS, syllabusForTrack, useCourseTrack, useFlatSyllabus, type FlatItem, type Track } from '@/features/learn/tracks';
 import { cn } from '@/lib/utils';
 
-import { CourseCover, ProgressBar, ProgressMeter, STRICT_PROGRESS_HINT, StudyProgressSummary, itemTypeMeta } from './course-ui';
+import { CourseCover, ProgressBar, ProgressMeter, STRICT_PROGRESS_HINT, StudyProgressSummary, itemTypeMeta, progressShown } from './course-ui';
 import { practiceScore, useStudyProgress } from '@/features/learn/queries';
 import { CourseSwitcher } from './course-switcher';
 import {
@@ -82,6 +82,8 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
   }
 
   const modules = visibleInOrder(version.data.modules);
+  // A strict-only or study-only course shows only that mode's progress.
+  const shown = progressShown(courseMode);
   const pct = percentage.data?.percentCompleted ?? 0;
   const name = enrollment?.course.name ?? 'Course';
   const listed = syllabus.pending ? [] : syllabusForTrack(version.data, syllabus.items, track);
@@ -152,16 +154,18 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
 
         {/* Progress sits up top below lg; the sidebar card shows it on wide screens. */}
         {percentage.data && (
-          <div className="mt-5 grid gap-4 rounded-2xl border border-border bg-card p-4 sm:grid-cols-2 lg:hidden">
-            <ProgressMeter
-              tone="strict"
-              label="Strict"
-              value={pct}
-              ariaLabel="Course progress"
-              caption={`${percentage.data.completedItems} of ${percentage.data.totalItems} lessons`}
-              hint={STRICT_PROGRESS_HINT}
-            />
-            <StudyProgressSummary courseId={courseId} versionId={versionId} />
+          <div className={cn('mt-5 grid gap-4 rounded-2xl border border-border bg-card p-4 lg:hidden', shown.strict && shown.study && 'sm:grid-cols-2')}>
+            {shown.strict && (
+              <ProgressMeter
+                tone="strict"
+                label="Strict progress"
+                value={pct}
+                ariaLabel="Course progress"
+                caption={`${percentage.data.completedItems} of ${percentage.data.totalItems} lessons`}
+                hint={STRICT_PROGRESS_HINT}
+              />
+            )}
+            {shown.study && <StudyProgressSummary courseId={courseId} versionId={versionId} />}
           </div>
         )}
 
@@ -220,15 +224,19 @@ export function CoursePage({ courseId, versionId }: { courseId: string; versionI
             <CourseCover name={name} seed={courseId} className="h-32 w-full" />
             <p className="mt-4 font-semibold">Your progress</p>
             <div className="mt-3 grid gap-4">
-              <ProgressMeter
-                tone="strict"
-                label="Strict"
-                value={pct}
-                ariaLabel="Course progress"
-                caption={percentage.data ? `${percentage.data.completedItems} of ${percentage.data.totalItems} lessons` : undefined}
-                hint={STRICT_PROGRESS_HINT}
-              />
-              <StudyProgressSummary courseId={courseId} versionId={versionId} className="border-t border-border pt-4" />
+              {shown.strict && (
+                <ProgressMeter
+                  tone="strict"
+                  label="Strict progress"
+                  value={pct}
+                  ariaLabel="Course progress"
+                  caption={percentage.data ? `${percentage.data.completedItems} of ${percentage.data.totalItems} lessons` : undefined}
+                  hint={STRICT_PROGRESS_HINT}
+                />
+              )}
+              {shown.study && (
+                <StudyProgressSummary courseId={courseId} versionId={versionId} className={cn(shown.strict && 'border-t border-border pt-4')} />
+              )}
             </div>
           </CardContent>
         </Card>
