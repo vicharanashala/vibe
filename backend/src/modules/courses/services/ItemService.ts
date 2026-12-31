@@ -613,8 +613,7 @@ export class ItemService extends BaseService {
 
   /**
    * `mode: 'study'` is a study-mode read (spec backend/study-mode): for a
-   * student it refuses quizzes and items whose study mode resolves to
-   * disallowed, and otherwise returns the item without the linear-progression
+   * student it refuses items whose study mode resolves to disallowed, and otherwise returns the item without the linear-progression
    * check and without moving the student's progress pointer. Without it the
    * read behaves exactly as before. Either way the response carries the
    * item's effective `studyMode`.
@@ -785,13 +784,9 @@ export class ItemService extends BaseService {
     // Study mode: free viewing that never touches progress. Checked before
     // the linear-progression block, which a study read skips entirely --
     // including its progress-pointer update below.
+    // A quiz read this way is returned (without answers, like any item read)
+    // for practice attempts only (spec backend/practice-quizzes).
     if (mode === 'study') {
-      if (item.type === ItemType.QUIZ) {
-        throw new StudyModeError(
-          'STUDY_MODE_QUIZ',
-          'Quizzes can only be taken in strict mode on a computer.',
-        );
-      }
       if (!studyMode.allowed) {
         throw new StudyModeError(
           'STUDY_MODE_DISABLED',

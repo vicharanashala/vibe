@@ -627,6 +627,76 @@ describe('Course modes and availability', () => {
     }, 90000);
   });
 
+  describe('lessons outside strict mode stay open but untracked', () => {
+    const pointer = async (studentId: string) =>
+      (
+        await progressRepo.findProgress(studentId, courseId, versionId)
+      )?.currentItem?.toString();
+
+    for (const courseMode of ['both', 'study'] as const) {
+      it(`in a ${courseMode === 'both' ? 'both-modes' : 'study-only'} course: read, start and stop leave the pointer and counts alone`, async () => {
+        await seedCourse();
+        const first = await addBlog();
+        const outside = await addBlog();
+        const third = await addBlog();
+        if (courseMode === 'both') {
+          await putAvailability(itemPath(outside), 'study').expect(ok(200));
+        } else {
+          await putCourseMode('study').expect(ok(200));
+        }
+        const {token, studentId} = await enrollStudent();
+        const startPointer = await pointer(studentId);
+        const pctBefore = await getProgressPct(token);
+
+        // Old clients read without asking for study mode: no linear gate.
+        const target = courseMode === 'both' ? outside : third;
+        const res = await readLesson(target, token).expect(ok(201));
+        expect(res.body.item.isAlreadyWatched).toBe(true);
+        expect(res.body.item.strictMode.enabled).toBe(false);
+        await completeBlog(target, token);
+        expect(await pointer(studentId)).toBe(startPointer);
+        expect(await getProgressPct(token)).toEqual(pctBefore);
+
+        if (courseMode === 'both') {
+          // Linear sequencing skips the study-only lesson.
+          await readLesson(first, token).expect(ok(201));
+          await completeBlog(first, token);
+          expect(await pointer(studentId)).toBe(third);
+          await readLesson(third, token).expect(ok(201));
+        } else {
+          expect(pctBefore).toMatchObject({totalItems: 0, completedItems: 0});
+        }
+      }, 90000);
+    }
+
+    it('removing then restoring a completed lesson gives 4 of 9, then 5 of 10', async () => {
+      await seedCourse();
+      const items: string[] = [];
+      for (let i = 0; i < 10; i++) items.push(await addBlog());
+      const {token} = await enrollStudent();
+      for (const item of items.slice(0, 5)) {
+        await readLesson(item, token).expect(ok(201));
+        await completeBlog(item, token);
+      }
+      expect(await getProgressPct(token)).toMatchObject({
+        totalItems: 10,
+        completedItems: 5,
+      });
+
+      await putAvailability(itemPath(items[2]), 'study').expect(ok(200));
+      expect(await getProgressPct(token)).toMatchObject({
+        totalItems: 9,
+        completedItems: 4,
+      });
+
+      await putAvailability(itemPath(items[2]), 'inherit').expect(ok(200));
+      expect(await getProgressPct(token)).toMatchObject({
+        totalItems: 10,
+        completedItems: 5,
+      });
+    }, 120000);
+  });
+
   describe('legacy content without a mode', () => {
     it('is flagged for teachers, counts in no strict total and is refused in study mode', async () => {
       await seedCourse();

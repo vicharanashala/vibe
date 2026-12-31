@@ -72,10 +72,11 @@ describe('Study mode', () => {
   let itemRepo: IItemRepository;
   let progressRepo: ProgressRepository;
   let registerTestUser: (token: string, id: string, roles: string) => void;
+  let container: Container;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
-    const container = new Container();
+    container = new Container();
     await container.load(
       ...coursesContainerModules,
       anomaliesContainerModule,
@@ -493,13 +494,49 @@ describe('Study mode', () => {
       expect(res.body.details).toEqual({source: 'section'});
     }, 90000);
 
-    it('refuses a quiz in study mode', async () => {
+    it('returns a study-allowed quiz without answers and touches no progress, attempts or quiz metrics', async () => {
+      await seedCourse();
+      const quiz = await addQuiz();
+      const {token, studentId} = await enrollStudent();
+      const before = await progressOf(studentId);
+      const db = container.get<MongoDatabase>(GLOBAL_TYPES.Database);
+      const strictRows = async () => ({
+        metrics: await (
+          await db.getCollection('user_quiz_metrics')
+        ).countDocuments({userId: new ObjectId(studentId)} as any),
+        metricsByString: await (
+          await db.getCollection('user_quiz_metrics')
+        ).countDocuments({userId: studentId} as any),
+        attempts: await (
+          await db.getCollection('quiz_attempts')
+        ).countDocuments({userId: new ObjectId(studentId)} as any),
+      });
+      const rowsBefore = await strictRows();
+
+      const res = await readLesson(quiz, token, true);
+      expect(res.status).toBe(201);
+      expect(res.body.item._id).toBe(quiz);
+      expect(res.body.item.type).toBe(ItemType.QUIZ);
+      expect(res.body.item.studyMode).toEqual({
+        allowed: true,
+        source: 'default',
+      });
+      const text = JSON.stringify(res.body);
+      expect(text).not.toMatch(/"solution"|"correctLotItem|"correctLotItems"/);
+
+      expect(await progressOf(studentId)).toEqual(before);
+      expect(await strictRows()).toEqual(rowsBefore);
+    }, 90000);
+
+    it('refuses a quiz whose study mode is disallowed with STUDY_MODE_DISABLED', async () => {
       await seedCourse();
       const quiz = await addQuiz();
       const {token} = await enrollStudent();
+      await putItem(quiz, false).expect(200);
       const res = await readLesson(quiz, token, true);
       expect(res.status).toBe(403);
-      expect(res.body.name).toBe('STUDY_MODE_QUIZ');
+      expect(res.body.name).toBe('STUDY_MODE_DISABLED');
+      expect(res.body.details).toEqual({source: 'item'});
     }, 90000);
 
     it('rejects a user who is not enrolled exactly as a normal read does', async () => {

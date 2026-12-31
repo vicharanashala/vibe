@@ -24,8 +24,8 @@ Group 11 (old frontend) is an optional third PR.
 
 ## 3. Backend: study reads and strict exclusion
 
-- [ ] 3.1 Remove the `STUDY_MODE_QUIZ` refusal from `ItemService.readItem` for study-allowed quizzes (keep the error class); verify a study read of a quiz returns it without answers and leaves progress, current item and `user_quiz_metrics` untouched, and a study read of a study-disallowed quiz is refused `STUDY_MODE_DISABLED`
-- [ ] 3.2 Verify existing strict-off behaviour still holds in a both-modes course and in a study-only course: non-study read returns `isAlreadyWatched: true` without linear gating, `startItem`/`stopItem` don't move the pointer or count, linear sequencing skips it, and removing then restoring a completed lesson gives 4 of 9 then 5 of 10 (tests against the backend/strict-mode scenarios)
+- [x] 3.1 Remove the `STUDY_MODE_QUIZ` refusal from `ItemService.readItem` for study-allowed quizzes (keep the error class); verify a study read of a quiz returns it without answers and leaves progress, current item and `user_quiz_metrics` untouched, and a study read of a study-disallowed quiz is refused `STUDY_MODE_DISABLED`
+- [x] 3.2 Verify existing strict-off behaviour still holds in a both-modes course and in a study-only course: non-study read returns `isAlreadyWatched: true` without linear gating, `startItem`/`stopItem` don't move the pointer or count, linear sequencing skips it, and removing then restoring a completed lesson gives 4 of 9 then 5 of 10 (tests against the backend/strict-mode scenarios)
 - [ ] 3.3 Old-frontend compatibility tests: a normal quiz `attempt`/`submit` on a study-allowed quiz still decrements attempts, writes a submission and updates progress exactly as before; verify with the existing AttemptService tests plus one new case
 
 ## 4. Backend: practice quizzes
