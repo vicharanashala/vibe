@@ -9,74 +9,93 @@ import {
   useNavigate
 } from '@tanstack/react-router'
 import { useAuthStore } from '@/store/auth-store'
-import React, { useEffect } from 'react'
+import React, { Suspense, lazy, useEffect } from 'react'
+
+const RouteFallback = () => (
+  <div className="flex min-h-[40vh] w-full items-center justify-center">
+    <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+  </div>
+);
+
+function lazyRoute<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+): React.FC<React.ComponentProps<T>> {
+  const LazyComponent = lazy(loader);
+  const Wrapped: React.FC<React.ComponentProps<T>> = (props) => (
+    <Suspense fallback={<RouteFallback />}>
+      <LazyComponent {...props} />
+    </Suspense>
+  );
+  return Wrapped;
+}
+
 
 // Import pages and layouts
-import AuthPage from '@/app/pages/auth-page'
-import TeacherLayout from '@/layouts/teacher-layout'
-import EjectionPoliciesPage from '../pages/teacher/ejection-policies'
-import StudentLayout from '@/layouts/student-layout'
-import StudentDashboard from "@/app/pages/student/dashboard";
-import StudentCourses from "@/app/pages/student/courses";
-import LearningAnalytics from "@/app/pages/student/analytics/LearningAnalytics";
-import StudentProfile from "@/app/pages/student/profile";
-import StudentAnnouncements from "../pages/student/announcements/StudentAnnouncements";
-import StudentMySubmissions from "../pages/student/StudentMySubmissions";
-import AddCoursePage from '@/app/pages/teacher/AddCoursePage';
-import TeacherProfile from "@/app/pages/teacher/profile";
-import { AudioTranscripter } from '@/app/pages/teacher/AudioTranscripter'
-import CoursePage from '@/app/pages/student/course-page'
-import TeacherCoursePage from "@/app/pages/teacher/teacher-course-page";
-import TeacherCoursesPage from '@/app/pages/teacher/course-page'
-import Editor from '@/app/pages/teacher/create-article'
+const AuthPage = lazyRoute(() => import('@/app/pages/auth-page'))
+const TeacherLayout = lazyRoute(() => import('@/layouts/teacher-layout'))
+const EjectionPoliciesPage = lazyRoute(() => import('../pages/teacher/ejection-policies'))
+const StudentLayout = lazyRoute(() => import('@/layouts/student-layout'))
+const StudentDashboard = lazyRoute(() => import("@/app/pages/student/dashboard"));
+const StudentCourses = lazyRoute(() => import("@/app/pages/student/courses"));
+const LearningAnalytics = lazyRoute(() => import("@/app/pages/student/analytics/LearningAnalytics"));
+const StudentProfile = lazyRoute(() => import("@/app/pages/student/profile"));
+const StudentAnnouncements = lazyRoute(() => import("../pages/student/announcements/StudentAnnouncements"));
+const StudentMySubmissions = lazyRoute(() => import("../pages/student/StudentMySubmissions"));
+const AddCoursePage = lazyRoute(() => import('@/app/pages/teacher/AddCoursePage'));
+const TeacherProfile = lazyRoute(() => import("@/app/pages/teacher/profile"));
+const AudioTranscripter = lazyRoute(() => import('@/app/pages/teacher/AudioTranscripter').then(m => ({ default: m.AudioTranscripter })))
+const CoursePage = lazyRoute(() => import('@/app/pages/student/course-page'))
+const TeacherCoursePage = lazyRoute(() => import("@/app/pages/teacher/teacher-course-page"));
+const TeacherCoursesPage = lazyRoute(() => import('@/app/pages/teacher/course-page'))
+const Editor = lazyRoute(() => import('@/app/pages/teacher/create-article'))
 import { NotFoundComponent } from '@/components/not-found'
 import { useCourseStore } from '@/store/course-store'
 // import CourseEnrollments from '../pages/teacher/course-enrollments'
-import CourseEnrollmentsContainer from '../pages/teacher/course-enrollments'
-import CourseEmotionAnalyticsPage from '../pages/teacher/course-emotion-analytics'
-import CourseVideosPage from '../pages/teacher/course-videos'
-import InvitePage from '../pages/teacher/invite'
-import GenerateSectionPage from '@/app/pages/teacher/create-job'
-import AISectionPage from '@/app/pages/teacher/AISectionPage';
-import FlaggedList from '../pages/teacher/FlaggedList'
+const CourseEnrollmentsContainer = lazyRoute(() => import('../pages/teacher/course-enrollments'))
+const CourseEmotionAnalyticsPage = lazyRoute(() => import('../pages/teacher/course-emotion-analytics'))
+const CourseVideosPage = lazyRoute(() => import('../pages/teacher/course-videos'))
+const InvitePage = lazyRoute(() => import('../pages/teacher/invite'))
+const GenerateSectionPage = lazyRoute(() => import('@/app/pages/teacher/create-job'))
+const AISectionPage = lazyRoute(() => import('@/app/pages/teacher/AISectionPage'));
+const FlaggedList = lazyRoute(() => import('../pages/teacher/FlaggedList'))
 import StudentRouteGuard from '@/components/StudentRouteGuard'
-import AiWorkflow from '../pages/teacher/AiWorkflow'
-import AnomaliesList from '../pages/teacher/AnomaliesList'
+const AiWorkflow = lazyRoute(() => import('../pages/teacher/AiWorkflow'))
+const AnomaliesList = lazyRoute(() => import('../pages/teacher/AnomaliesList'))
 // import CourseInstructors from '../pages/teacher/course-instructors'
-import RegisteredUsers from '../pages/teacher/CourseRegistrationRequests'
-import StudentQuestionReview from '../pages/teacher/StudentQuestionReview'
-import ReflectionReview from '../pages/teacher/ReflectionReview'
-import CourseRegistration from '../pages/student/CourseRegistration'
-import CourseIssueReports from '../pages/student/FlagResponse'
+const RegisteredUsers = lazyRoute(() => import('../pages/teacher/CourseRegistrationRequests'))
+const StudentQuestionReview = lazyRoute(() => import('../pages/teacher/StudentQuestionReview'))
+const ReflectionReview = lazyRoute(() => import('../pages/teacher/ReflectionReview'))
+const CourseRegistration = lazyRoute(() => import('../pages/student/CourseRegistration'))
+const CourseIssueReports = lazyRoute(() => import('../pages/student/FlagResponse'))
 // import LoginPage from '../pages/LoginPage'
-import FeedbackFormEditor from '../pages/teacher/FeedbackFormEditor'
-import TeacherAnnouncements from '../pages/teacher/announcements'
-import Leaderboard from '../pages/student/leaderboard'
-import ForgotPasswordPage from '../pages/ForgotPasswordPage'
-import ResetPasswordPage from '../pages/ResetPasswordPage'
-import StudentLogin from '../pages/student/StudentLogin'
-import TeacherLogin from '../pages/teacher/TeacherLogin'
-import SelectRolePage from '../pages/SelectRolePage'
-import ShareLinkLanding from '../pages/shared/ShareLinkLanding'
-import ShareVideoPage from '../pages/teacher/share-video'
-import AuditPage from '../pages/teacher/AuditPage'
-import ConfigureCohorts from '../pages/teacher/configure-cohorts'
+const FeedbackFormEditor = lazyRoute(() => import('../pages/teacher/FeedbackFormEditor'))
+const TeacherAnnouncements = lazyRoute(() => import('../pages/teacher/announcements'))
+const Leaderboard = lazyRoute(() => import('../pages/student/leaderboard'))
+const ForgotPasswordPage = lazyRoute(() => import('../pages/ForgotPasswordPage'))
+const ResetPasswordPage = lazyRoute(() => import('../pages/ResetPasswordPage'))
+const StudentLogin = lazyRoute(() => import('../pages/student/StudentLogin'))
+const TeacherLogin = lazyRoute(() => import('../pages/teacher/TeacherLogin'))
+const SelectRolePage = lazyRoute(() => import('../pages/SelectRolePage'))
+const ShareLinkLanding = lazyRoute(() => import('../pages/shared/ShareLinkLanding'))
+const ShareVideoPage = lazyRoute(() => import('../pages/teacher/share-video'))
+const AuditPage = lazyRoute(() => import('../pages/teacher/AuditPage'))
+const ConfigureCohorts = lazyRoute(() => import('../pages/teacher/configure-cohorts'))
 
-import HpSystemVersions from '../pages/teacher/hp-system/HpSystemPage'
-import HpSystemCohorts from '../pages/teacher/hp-system/CohortsList'
-import HpSystemDashboard from '../pages/teacher/hp-system/CohortDetails'
-import CreateHpActivityPage from '../pages/teacher/hp-system/create-activity'
-import StudentLedgerPage from '../pages/teacher/hp-system/student-ledger'
-import StudentSubmissionsPage from '../pages/teacher/hp-system/student-submissions'
-import SubmissionDetailsPage from '../pages/teacher/hp-system/submission-details'
-import StudentCohorts from '@/app/pages/student/hp-system/cohorts'
-import StudentActivities from '@/app/pages/student/hp-system/activities'
-import StudentSubmissions from '@/app/pages/student/hp-system/submissions'
-import StudentMyLedgerPage from '@/app/pages/student/hp-system/student-ledger'
-import StudentActivityDetail from '@/app/pages/student/hp-system/activity-detail'
+const HpSystemVersions = lazyRoute(() => import('../pages/teacher/hp-system/HpSystemPage'))
+const HpSystemCohorts = lazyRoute(() => import('../pages/teacher/hp-system/CohortsList'))
+const HpSystemDashboard = lazyRoute(() => import('../pages/teacher/hp-system/CohortDetails'))
+const CreateHpActivityPage = lazyRoute(() => import('../pages/teacher/hp-system/create-activity'))
+const StudentLedgerPage = lazyRoute(() => import('../pages/teacher/hp-system/student-ledger'))
+const StudentSubmissionsPage = lazyRoute(() => import('../pages/teacher/hp-system/student-submissions'))
+const SubmissionDetailsPage = lazyRoute(() => import('../pages/teacher/hp-system/submission-details'))
+const StudentCohorts = lazyRoute(() => import('@/app/pages/student/hp-system/cohorts'))
+const StudentActivities = lazyRoute(() => import('@/app/pages/student/hp-system/activities'))
+const StudentSubmissions = lazyRoute(() => import('@/app/pages/student/hp-system/submissions'))
+const StudentMyLedgerPage = lazyRoute(() => import('@/app/pages/student/hp-system/student-ledger'))
+const StudentActivityDetail = lazyRoute(() => import('@/app/pages/student/hp-system/activity-detail'))
 import { StudentHpGuard } from '@/components/hp-system/StudentHpGuard'
-import NotificationsPage from '@/app/pages/shared/NotificationsPage'
-import SupportDashboard from '@/app/pages/teacher/support-dashboard'
+const NotificationsPage = lazyRoute(() => import('@/app/pages/shared/NotificationsPage'))
+const SupportDashboard = lazyRoute(() => import('@/app/pages/teacher/support-dashboard'))
 
 // Root route with error and notFound handling
 const rootRoute = new RootRoute({
@@ -573,7 +592,7 @@ const studentMySubmissionsRoute = new Route({
 
 // Every learner HP page sits behind the per-course opt-in, so each one is
 // wrapped rather than relying on the sidebar to keep learners away.
-const guardStudentHp = (Page: () => React.JSX.Element) => () => (
+const guardStudentHp = (Page: React.ComponentType<any>) => () => (
   <StudentHpGuard>
     <Page />
   </StudentHpGuard>

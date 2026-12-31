@@ -1,15 +1,17 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import { Suspense, forwardRef, lazy, useImperativeHandle, useRef } from 'react';
 import Video from './video';
-import Quiz from './quiz';
-import Article from './article';
-import ProjectItem from '../app/pages/teacher/components/ProjectItem';
+const Quiz = lazy(() => import('./quiz'));
+const Article = lazy(() => import('./article'));
+const ProjectItem = lazy(() => import('../app/pages/teacher/components/ProjectItem'));
 import type { ArticleRef } from "@/types/article.types";
 import type { QuizRef } from "@/types/quiz.types";
 import type { VideoRef } from "@/types/video.types";
 import type { ItemContainerProps, ItemContainerRef } from '@/types/item-container.types';
-import FeedbackForm from '@/app/pages/student/components/FeedbackForm';
-import ReflectionItemPanel, {type ReflectionItemPanelRef} from '@/components/peer-reviews/ReflectionItemPanel';
-import CaseStudyItemPanel, {type CaseStudyItemPanelRef} from '@/components/case-studies/CaseStudyItemPanel';
+const FeedbackForm = lazy(() => import('@/app/pages/student/components/FeedbackForm'));
+import type { ReflectionItemPanelRef } from '@/components/peer-reviews/ReflectionItemPanel';
+const ReflectionItemPanel = lazy(() => import('@/components/peer-reviews/ReflectionItemPanel'));
+import type { CaseStudyItemPanelRef } from '@/components/case-studies/CaseStudyItemPanel';
+const CaseStudyItemPanel = lazy(() => import('@/components/case-studies/CaseStudyItemPanel'));
 import { useSubmitFeedback } from '@/hooks/hooks';
 
 export interface ISubmitFeedbackBody {
@@ -219,7 +221,7 @@ const ItemContainer = forwardRef<ItemContainerRef, ItemContainerProps>(({ item, 
 
   return (
     <div className={`${item.type.toLowerCase()==="video" ? (focusMode ? "fixed inset-0 z-40 bg-stage h-screen" : "h-[85vh]") : "h-full" } w-full overflow-auto`}>
-      {renderContent()}
+      <Suspense fallback={<div className="flex h-64 items-center justify-center text-sm text-muted-foreground">Loading lesson…</div>}>{renderContent()}</Suspense>
     </div>
   );
 });
