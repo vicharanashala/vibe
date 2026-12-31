@@ -7,8 +7,6 @@ import {SubmissionRepository} from '#quizzes/repositories/providers/mongodb/Subm
 import {ICourseRepository} from '#shared/database/interfaces/ICourseRepository.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {IUserConceptMastery} from '#shared/interfaces/quiz.js';
-import {aiConfig} from '#root/config/ai.js';
-import {Anthropic} from '@anthropic-ai/sdk';
 export interface ILearningGapReport {
   overallAccuracy: number;
   weakConcepts: IUserConceptMastery[];
@@ -67,16 +65,21 @@ class LearningGapAnalyzerService {
       const question = await this.questionRepo.getById(feedback.questionId.toString());
       if (!question || !question.concepts || question.concepts.length === 0) continue;
 
-      const isCorrect = feedback.status === 'CORRECT' || (feedback.score ?? 0) > 0;
+      const points = question.points ?? 0;
+      const score = feedback.score ?? 0;
+      const correctness =
+        feedback.status === 'CORRECT'
+          ? 1
+          : points > 0
+            ? Math.min(Math.max(score / points, 0), 1)
+            : 0;
 
       for (const concept of question.concepts) {
         if (!conceptStats[concept]) {
           conceptStats[concept] = {attempted: 0, correct: 0};
         }
         conceptStats[concept].attempted += 1;
-        if (isCorrect) {
-          conceptStats[concept].correct += 1;
-        }
+        conceptStats[concept].correct += correctness;
       }
     }
 
@@ -131,72 +134,6 @@ class LearningGapAnalyzerService {
     const courseVersion = await this.courseRepo.readVersion(courseVersionId);
 
     const recommendations: IRecommendation[] = [];
-    const weakConcepts = gaps.weakConcepts.map(w => w.concept);
-    
-    let dynamicRecommendations: Record<string, { suggestedFaqs: any[], chatbotPrompt: string }> = {};
-
-    if (weakConcepts.length > 0) {
-      try {
-        const ANTHROPIC_CRED = aiConfig.ANTHROPIC_CRED;
-        const ANTHROPIC_MODEL = aiConfig.ANTHROPIC_MODEL;
-
-        if (ANTHROPIC_CRED) {
-          const anthropic = new Anthropic({
-            apiKey: ANTHROPIC_CRED,
-          });
-
-          const prompt = `
-          You are an expert tutor. A student is struggling with the following concepts: ${JSON.stringify(weakConcepts)}.
-          For each concept, generate:
-          1. Two helpful FAQs that address common misconceptions or core principles.
-          2. One engaging prompt that the student can copy and paste into an AI Chatbot to learn more.
-          
-          Return ONLY a JSON object with this EXACT structure:
-          {
-            "recommendations": [
-              {
-                "concept": "Concept Name",
-                "suggestedFaqs": [
-                  {
-                    "question": "Question text",
-                    "answer": "Answer text"
-                  }
-                ],
-                "chatbotPrompt": "Prompt text"
-              }
-            ]
-          }
-          `;
-
-          const response = await anthropic.messages.create({
-            model: ANTHROPIC_MODEL,
-            max_tokens: 2000,
-            temperature: 0.2,
-            messages: [
-              {
-                role: 'user',
-                content: [{ type: 'text', text: prompt }],
-              },
-            ],
-          });
-
-          const finalOutput = response.content?.map(c => ('text' in c ? c.text : '')).join('') ?? '';
-          let cleanedOutput = finalOutput.replace(/```json|```/gi, '').trim();
-          const parsed = JSON.parse(cleanedOutput);
-
-          if (parsed.recommendations && Array.isArray(parsed.recommendations)) {
-            for (const rec of parsed.recommendations) {
-              dynamicRecommendations[rec.concept] = {
-                suggestedFaqs: rec.suggestedFaqs,
-                chatbotPrompt: rec.chatbotPrompt
-              };
-            }
-          }
-        }
-      } catch (error) {
-        console.error("Failed to generate dynamic recommendations from Anthropic:", error);
-      }
-    }
 
     for (const weak of gaps.weakConcepts) {
       const itemsList: {itemId: string; name: string; type: string; description?: string}[] = [];
@@ -217,13 +154,11 @@ class LearningGapAnalyzerService {
         }
       }
 
-      const dynamicRec = dynamicRecommendations[weak.concept];
-
       recommendations.push({
         concept: weak.concept,
         accuracy: weak.accuracyPercentage,
         recommendedItems: itemsList.slice(0, 3),
-        suggestedFaqs: dynamicRec?.suggestedFaqs || [
+        suggestedFaqs: [
           {
             question: `What are the core principles of ${weak.concept}?`,
             answer: `Review the foundational rules and examples of ${weak.concept} in your course notes.`,
@@ -233,7 +168,7 @@ class LearningGapAnalyzerService {
             answer: `Pay special attention to edge cases and boundary conditions when working with ${weak.concept}.`,
           },
         ],
-        chatbotPrompt: dynamicRec?.chatbotPrompt || `Explain ${weak.concept} step-by-step with simple Python code examples.`,
+        chatbotPrompt: `Explain ${weak.concept} step-by-step with simple examples and a practice exercise.`,
       });
     }
 

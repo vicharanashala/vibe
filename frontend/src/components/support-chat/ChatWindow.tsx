@@ -8,6 +8,7 @@ interface ChatWindowProps {
   courseId?: string;
   courseVersionId?: string;
   cohortId?: string;
+  initialPrompt?: string;
   onNewMessage?: () => void;
 }
 
@@ -29,6 +30,7 @@ export default function ChatWindow({
   courseId,
   courseVersionId,
   cohortId,
+  initialPrompt,
   onNewMessage,
 }: ChatWindowProps) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -37,6 +39,7 @@ export default function ChatWindow({
   const [ratedQuestionIds, setRatedQuestionIds] = useState<Set<string>>(new Set());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { sendMessage, rateResolution } = useSupportChat();
+  const sentInitialPromptRef = useRef<string>();
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -54,15 +57,13 @@ export default function ChatWindow({
     loadHistory();
   }, []);
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!input.trim() || loading) return;
+  const sendPrompt = async (prompt: string) => {
+    if (!prompt.trim() || loading) return;
 
     const userMessage: Message = {
       id: `msg-${Date.now()}`,
       type: 'user',
-      text: input,
+      text: prompt,
       timestamp: new Date(),
     };
 
@@ -73,7 +74,7 @@ export default function ChatWindow({
 
     try {
       const response = await sendMessage(
-        input,
+        prompt,
         courseId,
         courseVersionId,
         cohortId
@@ -105,6 +106,18 @@ export default function ChatWindow({
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    if (!initialPrompt || sentInitialPromptRef.current === initialPrompt) return;
+    sentInitialPromptRef.current = initialPrompt;
+    void sendPrompt(initialPrompt);
+  }, [initialPrompt]);
+
+  const handleSendMessage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!input.trim() || loading) return;
+    await sendPrompt(input);
   };
 
   const handleRate = async (

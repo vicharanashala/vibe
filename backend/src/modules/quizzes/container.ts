@@ -4,6 +4,7 @@ import {
   QuestionBankController,
   QuestionController,
   QuizController,
+  ConceptGapController,
 } from './controllers/index.js';
 import {
   AttemptRepository,
@@ -12,11 +13,13 @@ import {
   UserQuizMetricsRepository,
   QuestionBankRepository,
   QuestionRepository,
+  ConceptMasteryRepository,
 } from './repositories/index.js';
 import {
   AttemptService,
   QuestionBankService,
   QuizService,
+  LearningGapAnalyzerService,
 } from './services/index.js';
 import {QUIZZES_TYPES} from './types.js';
 import {QuestionService} from './services/QuestionService.js';

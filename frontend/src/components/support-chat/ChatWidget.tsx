@@ -15,7 +15,20 @@ export default function ChatWidget({
 }: ChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [initialPrompt, setInitialPrompt] = useState<string>();
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOpenPrompt = (event: Event) => {
+      const prompt = (event as CustomEvent<string>).detail;
+      if (!prompt) return;
+      setInitialPrompt(prompt);
+      setIsOpen(true);
+    };
+
+    window.addEventListener('open-support-chat', handleOpenPrompt);
+    return () => window.removeEventListener('open-support-chat', handleOpenPrompt);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -47,6 +60,7 @@ export default function ChatWidget({
             courseId={courseId}
             courseVersionId={courseVersionId}
             cohortId={cohortId}
+            initialPrompt={initialPrompt}
             onNewMessage={handleNewMessage}
           />
         </div>

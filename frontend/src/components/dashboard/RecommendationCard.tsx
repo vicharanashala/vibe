@@ -158,6 +158,24 @@ export const RecommendationCard: React.FC<RecommendationCardProps> = ({
                   <MessageSquare className="w-4 h-4 text-primary shrink-0" />
                   <span className="truncate italic">"{rec.chatbotPrompt}"</span>
                 </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (onOpenChatbotPrompt) {
+                      onOpenChatbotPrompt(rec.chatbotPrompt);
+                    } else {
+                      window.dispatchEvent(
+                        new CustomEvent('open-support-chat', {
+                          detail: rec.chatbotPrompt,
+                        }),
+                      );
+                    }
+                  }}
+                  className="h-7 text-xs border-primary/30 text-primary hover:bg-primary/10 shrink-0 ml-2"
+                >
+                  Ask AI Assistant
+                </Button>
               </div>
             )}
           </div>

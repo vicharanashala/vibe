@@ -17,6 +17,8 @@ import { ContentMixCard } from "@/components/analytics/ContentMixCard";
 import { QuizPerformanceCard } from "@/components/analytics/QuizPerformanceCard";
 import { VelocityCard } from "@/components/analytics/VelocityCard";
 import { CourseBreakdownTable } from "@/components/analytics/CourseBreakdownTable";
+import { ConceptMasteryWidget } from "@/components/dashboard/ConceptMasteryWidget";
+import { RecommendationCard } from "@/components/dashboard/RecommendationCard";
 
 export default function LearningAnalytics() {
   const { token } = useAuthStore();
@@ -67,6 +69,13 @@ export default function LearningAnalytics() {
   const completedItems = summedTotal > 0 ? summedCompleted : (stats?.completedItems ?? 0);
   const totalItems = summedTotal > 0 ? summedTotal : (stats?.totalItems ?? 0);
   const activeCourses = courses.filter((c: any) => c.progress < 100).length;
+  const selectedEnrollment = ((detailsData as any)?.enrollments || []).find((e: any) => {
+    const courseId = bufferToHex(e.courseId as string);
+    const versionId = bufferToHex(e.courseVersionId as string);
+    return !!courseId && !!versionId;
+  });
+  const conceptCourseId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseId as string) : "";
+  const conceptVersionId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseVersionId as string) : "";
 
   const isLoading = detailsLoading || enrollmentsLoading || statsLoading;
 
@@ -108,6 +117,24 @@ export default function LearningAnalytics() {
 
           {/* Per-course breakdown */}
           <CourseBreakdownTable courses={courses} />
+
+          {conceptCourseId && conceptVersionId && (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <ConceptMasteryWidget
+                courseId={conceptCourseId}
+                courseVersionId={conceptVersionId}
+              />
+              <RecommendationCard
+                courseId={conceptCourseId}
+                versionId={conceptVersionId}
+                onOpenChatbotPrompt={(prompt) =>
+                  window.dispatchEvent(
+                    new CustomEvent('open-support-chat', {detail: prompt}),
+                  )
+                }
+              />
+            </div>
+          )}
         </>
       )}
     </div>

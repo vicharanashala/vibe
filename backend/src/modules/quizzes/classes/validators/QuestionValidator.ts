@@ -142,6 +142,18 @@ class Question implements Partial<IQuestion> {
   })
   isParameterized: boolean;
 
+  @IsOptional()
+  @IsArray()
+  @IsString({each: true})
+  @ArrayMinSize(1)
+  @JSONSchema({
+    description: 'Concepts assessed by this question',
+    type: 'array',
+    items: {type: 'string', example: 'Binary search'},
+    example: ['Binary search', 'Recursion'],
+  })
+  concepts?: string[];
+
   @IsArray()
   @IsNotEmpty()
   @ValidateNested({each: true})

@@ -32,6 +32,7 @@ interface IQuestion {
   type: QuestionType;
   concepts?: string[];
   isParameterized: boolean;
+  concepts?: string[];
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
   hint?: string;
@@ -95,6 +96,19 @@ interface ISMLSolution {
 
 type ID = string | ObjectId;
 
+interface IUserConceptMastery {
+  _id?: string | ObjectId;
+  userId: string | ObjectId;
+  courseId: string | ObjectId;
+  courseVersionId: string | ObjectId;
+  concept: string;
+  totalAttempted: number;
+  totalCorrect: number;
+  accuracyPercentage: number;
+  lastAssessedAt: Date | string;
+  updatedAt?: Date | string;
+}
+
 interface IQuestionBank {
   _id?: string | ObjectId;
   courseId?: ID;
@@ -139,6 +153,7 @@ type IDESQuizView = QuestionQuizView;
 
 export {
   IQuestion,
+  IUserConceptMastery,
   IQuestionParameter,
   ISOLSolution,
   ISMLSolution,

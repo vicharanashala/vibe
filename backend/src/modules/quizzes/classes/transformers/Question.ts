@@ -24,6 +24,7 @@ abstract class BaseQuestion implements IQuestion {
   type: QuestionType;
   concepts?: string[];
   isParameterized: boolean;
+  concepts?: string[];
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
   hint?: string;
@@ -43,6 +44,7 @@ abstract class BaseQuestion implements IQuestion {
     this.type = question.type;
     this.concepts = question.concepts;
     this.isParameterized = question.isParameterized;
+    this.concepts = question.concepts;
     this.bloomLevel = question.bloomLevel;
     this.parameters = question.parameters;
     this.hint = question.hint;

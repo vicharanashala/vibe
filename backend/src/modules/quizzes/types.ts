@@ -3,6 +3,7 @@
 const TYPES = {
   //Controllers
   QuestionController: Symbol.for('QuestionController'),
+  ConceptGapController: Symbol.for('ConceptGapController'),
 
   //Services
   QuestionService: Symbol.for('QuestionService'),

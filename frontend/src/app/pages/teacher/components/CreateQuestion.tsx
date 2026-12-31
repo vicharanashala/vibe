@@ -53,6 +53,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
         text: '',
         type: 'SELECT_ONE_IN_LOT' as QuestionType,
         isParameterized: false,
+        concepts: '',
         hint: '',
         timeLimitSeconds: 60,
         options: [] as OptionWithSelection[],
@@ -236,6 +237,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
             text: '',
             type: 'SELECT_ONE_IN_LOT',
             isParameterized: false,
+            concepts: '',
             hint: '',
             timeLimitSeconds: 60,
             options: [],
@@ -329,10 +331,19 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
 
         const correctOptions = questionForm.options.filter(option => option.isCorrect && option.text.trim());
         const incorrectOptions = questionForm.options.filter(option => !option.isCorrect && option.text.trim());
+        const concepts = questionForm.concepts
+            .split(',')
+            .map(concept => concept.trim())
+            .filter(Boolean);
 
         const isSolOrSml = questionForm.type === "SELECT_ONE_IN_LOT" || questionForm.type === "SELECT_MANY_IN_LOT"
 
         // Validation
+        if (concepts.length === 0) {
+            toast.error('Please add at least one concept.');
+            return;
+        }
+
         if (isSolOrSml && correctOptions.length === 0) {
             toast.error('Please select at least one correct answer.');
             return;
@@ -349,6 +360,10 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                 text: questionForm.text,
                 type: questionForm.type,
                 isParameterized: questionForm.isParameterized,
+                concepts: questionForm.concepts
+                    .split(',')
+                    .map(concept => concept.trim())
+                    .filter(Boolean),
                 parameters: questionForm.isParameterized ? questionForm.parameters : [],
                 hint: questionForm.hint || undefined,
                 timeLimitSeconds: questionForm.timeLimitSeconds,
@@ -408,6 +423,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                         text: questionData.text,
                         type: questionData.type,
                         isParameterized: questionData.isParameterized,
+                        concepts: questionData.concepts,
                         parameters: questionData.isParameterized
                             ? questionForm.parameters.map(param => ({
                                 name: param.name,
@@ -525,6 +541,19 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                                             }}
                                             className="min-h-[120px] whitespace-pre-wrap"
                                         />
+                                    </div>
+
+                                    <div>
+                                        <Label htmlFor="concepts" className="mb-3">Concepts *</Label>
+                                        <Input
+                                            id="concepts"
+                                            placeholder="Binary search, Recursion"
+                                            value={questionForm.concepts}
+                                            onChange={(e) => setQuestionForm(prev => ({ ...prev, concepts: e.target.value }))}
+                                        />
+                                        <p className="mt-1 text-xs text-muted-foreground">
+                                            Enter comma-separated concepts assessed by this question.
+                                        </p>
                                     </div>
 
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
