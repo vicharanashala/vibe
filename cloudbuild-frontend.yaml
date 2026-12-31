@@ -1,42 +1,67 @@
+# Builds and deploys the ViBe v3 student app (v3/apps/student) to Firebase
+# Hosting. Replaces the legacy frontend/ build: firebase.json's `production`
+# target now serves v3/apps/student/dist.
+#
+# To go back to the legacy app: point firebase.json's production target at
+# frontend/dist again and restore the previous version of this file.
+#
+# Notes that matter if you edit this:
+#   * v3 is its OWN pnpm workspace (v3/pnpm-lock.yaml) and needs pnpm 11 —
+#     v3/pnpm-workspace.yaml uses `allowBuilds`, which pnpm 10 does not read.
+#     The repo root stays on pnpm 10.12.1; do not conflate them.
+#   * v3 appends /api to its API base itself, so VITE_API_BASE_URL must be the
+#     backend ORIGIN with no /api suffix. _VITE_BASE_URL is stored WITH /api for
+#     the legacy app, so it is stripped below. Getting this wrong produces
+#     requests to /api/api/... that 404.
+#   * $$ escapes a literal $ for Cloud Build, leaving it for the shell.
+
 substitutions:
- 
   _FIREBASE_TARGET: production
 
 steps:
-  - id: install-deps
+  - id: install-v3
     name: node:22-alpine
     entrypoint: sh
     args:
       - -c
       - |
+        set -e
         corepack enable
-        corepack prepare pnpm@10.12.1 --activate
+        corepack prepare pnpm@11.5.0 --activate
+        cd v3
         pnpm install --frozen-lockfile
 
-  - id: build-frontend
+  - id: build-v3
     name: node:22-alpine
     entrypoint: sh
     env:
-      - 'NODE_OPTIONS=--max-old-space-size=6144'
+      - 'NODE_OPTIONS=--max-old-space-size=8192'
     args:
       - -c
       - |
+        set -e
         corepack enable
-        pnpm --filter frontend run copy
-        pnpm --filter frontend run gen-schema
+        corepack prepare pnpm@11.5.0 --activate
 
-        # in the client bundle.
-        export VITE_FIREBASE_API_KEY="${_API_KEY}"
-        export VITE_FIREBASE_AUTH_DOMAIN="${_AUTH_DOMAIN}"
-        export VITE_FIREBASE_PROJECT_ID="${PROJECT_ID}"
-        export VITE_FIREBASE_STORAGE_BUCKET="${_STORAGE_BUCKET}"
-        export VITE_FIREBASE_MESSAGING_SENDER_ID="${_SENDER_ID}"
-        export VITE_FIREBASE_APP_ID="${_FIREBASE_APP_ID}"
+        # Backend ORIGIN, without the /api the legacy app's value carries.
+        api_base="${_VITE_BASE_URL}"
+        api_base="$${api_base%/}"
+        api_base="$${api_base%/api}"
+        echo "v3 API base: $${api_base}"
 
-        # TODO: update once backend is deployed and its real Cloud Run URL is known.
-        export VITE_BASE_URL="${_VITE_BASE_URL}"
-        export VITE_IS_RECAPTCHA_ENABLED="false"
-        pnpm --filter frontend build
+        cd v3/apps/student
+        rm -f .env.production.local
+        printf 'VITE_API_BASE_URL=%s\n'        "$${api_base}"        >> .env.production.local
+        printf 'VITE_FIREBASE_API_KEY=%s\n'    "${_API_KEY}"         >> .env.production.local
+        printf 'VITE_FIREBASE_AUTH_DOMAIN=%s\n' "${_AUTH_DOMAIN}"    >> .env.production.local
+        printf 'VITE_FIREBASE_PROJECT_ID=%s\n' "${PROJECT_ID}"       >> .env.production.local
+        printf 'VITE_FIREBASE_APP_ID=%s\n'     "${_FIREBASE_APP_ID}" >> .env.production.local
+        printf 'VITE_IS_RECAPTCHA_ENABLED=false\n'                   >> .env.production.local
+        # Never talk to a local Auth emulator from a deployed build.
+        printf 'VITE_FIREBASE_AUTH_EMULATOR_URL=\n'                  >> .env.production.local
+
+        pnpm exec vite build --mode production
+        test -f dist/index.html || { echo "v3 build produced no dist/index.html"; exit 1; }
 
   - id: deploy-hosting
     name: node:22-alpine
@@ -44,6 +69,7 @@ steps:
     args:
       - -c
       - |
+        set -e
         corepack enable
         npx firebase-tools@latest deploy \
           --only hosting:${_FIREBASE_TARGET} \
@@ -52,8 +78,6 @@ steps:
 
 options:
   logging: CLOUD_LOGGING_ONLY
-  
-  
   machineType: E2_HIGHCPU_8
   diskSizeGb: 100
 
