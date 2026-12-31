@@ -24,9 +24,6 @@ import {
 import {QUIZZES_TYPES} from './types.js';
 import {QuestionService} from './services/QuestionService.js';
 import {FeedbackRepository} from './repositories/providers/mongodb/FeedbackRepository.js';
-import {ConceptMasteryRepository} from './repositories/providers/mongodb/ConceptMasteryRepository.js';
-import {LearningGapAnalyzerService} from './services/LearningGapAnalyzerService.js';
-import {ConceptGapController} from './controllers/ConceptGapController.js';
 
 export const quizzesContainerModule = new ContainerModule(options => {
   // Repositories

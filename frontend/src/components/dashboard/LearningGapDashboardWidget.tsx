@@ -27,15 +27,7 @@ export const LearningGapDashboardWidget: React.FC<Props> = ({ courseId, courseVe
   }
 
   if (!gapReport || gapReport.totalConceptsEvaluated === 0) {
-    return (
-      <Card className="border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm mb-6">
-        <CardContent className="p-6 text-center text-slate-500">
-          <Brain className="w-8 h-8 text-indigo-400 mx-auto mb-2" />
-          <h3 className="font-semibold text-slate-800 dark:text-slate-200">AI Learning Gap Analyzer</h3>
-          <p className="text-xs text-slate-500 mt-1">Complete your first active quiz attempt to generate personalized concept-level gap insights & recommendations.</p>
-        </CardContent>
-      </Card>
-    );
+    return null;
   }
 
   return (
@@ -164,7 +156,17 @@ export const LearningGapDashboardWidget: React.FC<Props> = ({ courseId, courseVe
                       "{rec.chatbotPrompt}"
                     </span>
                   </div>
-                  <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs shrink-0 shadow-sm">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new CustomEvent('open-support-chat', {
+                          detail: rec.chatbotPrompt,
+                        }),
+                      );
+                    }}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs shrink-0 shadow-sm"
+                  >
                     Ask AI Chatbot
                   </Button>
                 </div>

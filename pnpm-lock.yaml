@@ -154,8 +154,8 @@ importers:
         specifier: ^0.11.2
         version: 0.11.3(class-transformer@0.5.1)(class-validator@0.14.2)
       routing-controllers-openapi:
-        specifier: ^5.0.1
-        version: 5.0.1(routing-controllers@0.11.3(class-transformer@0.5.1)(class-validator@0.14.2))
+        specifier: github:adityabmv/routing-controllers-openapi
+        version: https://codeload.github.com/adityabmv/routing-controllers-openapi/tar.gz/4155b1ceca8e898f72e19c7deac9aa159c23319b(routing-controllers@0.11.3(class-transformer@0.5.1)(class-validator@0.14.2))
       socks-proxy-agent:
         specifier: ^8.0.5
         version: 8.0.5
@@ -14274,8 +14274,9 @@ packages:
     resolution: {integrity: sha512-nLTrUKm2UyiL7rlhapu/Zl45FwNgkZGaCpZbIHajDYgwlJCOzLSk+cIPAnsEqV955GjILJnKbdQC1nVPz+gAYQ==}
     engines: {node: '>= 18'}
 
-  routing-controllers-openapi@5.0.1:
-    resolution: {integrity: sha512-2cyEn5skVC+OrStKiap2np4hLGkm00AdM21Zaur9G19VlZ7BC3hlEk0kE+HoqWax+8dy382+0bMhByHnZ++9cQ==}
+  routing-controllers-openapi@https://codeload.github.com/adityabmv/routing-controllers-openapi/tar.gz/4155b1ceca8e898f72e19c7deac9aa159c23319b:
+    resolution: {tarball: https://codeload.github.com/adityabmv/routing-controllers-openapi/tar.gz/4155b1ceca8e898f72e19c7deac9aa159c23319b}
+    version: 5.0.0
     peerDependencies:
       routing-controllers: ^0.11.0
 
@@ -34501,7 +34502,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  routing-controllers-openapi@5.0.1(routing-controllers@0.11.3(class-transformer@0.5.1)(class-validator@0.14.2)):
+  routing-controllers-openapi@https://codeload.github.com/adityabmv/routing-controllers-openapi/tar.gz/4155b1ceca8e898f72e19c7deac9aa159c23319b(routing-controllers@0.11.3(class-transformer@0.5.1)(class-validator@0.14.2)):
     dependencies:
       lodash.capitalize: 4.2.1
       lodash.merge: 4.6.2

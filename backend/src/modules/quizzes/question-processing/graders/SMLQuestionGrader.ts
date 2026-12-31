@@ -39,12 +39,8 @@ class SMLQuestionGrader implements IGrader {
         id => !correctLotItemIds.includes(id.toString()),
       );
 
-      const netCorrectAnswers = Math.max(
-        correctAnswers.length - incorrectAnswers.length,
-        0,
-      );
       const score =
-        (netCorrectAnswers / correctLotItemIds.length) *
+        (correctAnswers.length / correctLotItemIds.length) *
         this.question.points;
 
       let feedbackText = `You got ${correctAnswers.length} out of ${correctLotItemIds.length} correct.`;

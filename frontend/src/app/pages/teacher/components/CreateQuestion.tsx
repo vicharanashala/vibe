@@ -331,19 +331,9 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
 
         const correctOptions = questionForm.options.filter(option => option.isCorrect && option.text.trim());
         const incorrectOptions = questionForm.options.filter(option => !option.isCorrect && option.text.trim());
-        const concepts = questionForm.concepts
-            .split(',')
-            .map(concept => concept.trim())
-            .filter(Boolean);
-
         const isSolOrSml = questionForm.type === "SELECT_ONE_IN_LOT" || questionForm.type === "SELECT_MANY_IN_LOT"
 
         // Validation
-        if (concepts.length === 0) {
-            toast.error('Please add at least one concept.');
-            return;
-        }
-
         if (isSolOrSml && correctOptions.length === 0) {
             toast.error('Please select at least one correct answer.');
             return;
@@ -544,7 +534,7 @@ const CreateQuestionDialog: React.FC<CreateQuestionDialogProps> = ({
                                     </div>
 
                                     <div>
-                                        <Label htmlFor="concepts" className="mb-3">Concepts *</Label>
+                                        <Label htmlFor="concepts" className="mb-3">Concepts (optional)</Label>
                                         <Input
                                             id="concepts"
                                             placeholder="Binary search, Recursion"

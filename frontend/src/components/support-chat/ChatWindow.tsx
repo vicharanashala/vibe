@@ -138,8 +138,8 @@ export default function ChatWindow({
     <div className='flex flex-col h-full'>
       {/* Header */}
       <div className='bg-blue-600 text-white px-4 py-3 rounded-t-lg'>
-        <h3 className='font-semibold text-sm'>Support Assistant</h3>
-        <p className='text-xs opacity-90'>Ask about technical issues</p>
+        <h3 className='font-semibold text-sm'>Learning Assistant</h3>
+        <p className='text-xs opacity-90'>Ask about course concepts and technical issues</p>
       </div>
 
       {/* Messages Container */}
