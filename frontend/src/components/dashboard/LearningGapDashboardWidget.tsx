@@ -4,7 +4,6 @@ import { Brain, AlertTriangle, CheckCircle2, TrendingUp, BookOpen, MessageSquare
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Button } from "@/components/ui/button";
 
 interface Props {
   courseId: string;
@@ -149,26 +148,13 @@ export const LearningGapDashboardWidget: React.FC<Props> = ({ courseId, courseVe
                 )}
 
                 {/* AI Chatbot Prompt */}
-                <div className="p-3 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 flex items-center justify-between gap-3">
+                <div className="p-3 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50">
                   <div className="flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                     <span className="text-xs text-indigo-950 dark:text-indigo-200 italic font-medium">
                       "{rec.chatbotPrompt}"
                     </span>
                   </div>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent('open-support-chat', {
-                          detail: rec.chatbotPrompt,
-                        }),
-                      );
-                    }}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs shrink-0 shadow-sm"
-                  >
-                    Ask AI Chatbot
-                  </Button>
                 </div>
               </div>
             ))}

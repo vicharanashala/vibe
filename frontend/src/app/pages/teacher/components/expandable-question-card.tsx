@@ -37,6 +37,7 @@ interface QuestionFormData {
     text: string;
     type: 'SELECT_ONE_IN_LOT' | 'SELECT_MANY_IN_LOT' | 'ORDER_THE_LOTS' | 'NUMERIC_ANSWER_TYPE' | 'DESCRIPTIVE';
     isParameterized: boolean;
+    concepts: string[];
     parameters?: Array<{
       name: string;
       possibleValues: string[];
@@ -95,6 +96,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
       text: '',
       type: 'SELECT_ONE_IN_LOT',
       isParameterized: false,
+      concepts: [],
       timeLimitSeconds: 60,
       points: 1,
       priority: 'LOW'
@@ -120,6 +122,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           text: question.text || '',
           type: question.type || 'SELECT_ONE_IN_LOT',
           isParameterized: question.isParameterized || false,
+          concepts: (question as any).concepts || [],
           parameters: question.parameters || [],
           hint: question.hint || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
@@ -174,6 +177,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           text: question.text || '',
           type: question.type || 'SELECT_ONE_IN_LOT',
           isParameterized: question.isParameterized || false,
+          concepts: (question as any).concepts || [],
           parameters: question.parameters || [],
           hint: question.hint || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
@@ -207,6 +211,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           text: details.text || '',
           type: details.type || 'SELECT_ONE_IN_LOT',
           isParameterized: details.isParameterized || false,
+          concepts: details.concepts || [],
           parameters: details.parameters || [],
           hint: details.hint || '',
           timeLimitSeconds: details.timeLimitSeconds || 60,
@@ -271,6 +276,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             text: editForm.question.text,
             type: editForm.question.type,
             isParameterized: editForm.question.isParameterized,
+            concepts: editForm.question.concepts,
             parameters: editForm.question.parameters,
             hint: editForm.question.hint,
             timeLimitSeconds: editForm.question.timeLimitSeconds,
@@ -543,6 +549,28 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             })}
             className="mt-1 min-h-[100px]"
             rows={4}
+          />
+        </div>
+
+        <div>
+          <Label htmlFor="editConcepts" className="text-sm font-medium">Concepts (optional)</Label>
+          <Input
+            id="editConcepts"
+            placeholder="Binary search, Recursion"
+            value={(editForm.question.concepts || []).join(', ')}
+            onChange={(e) =>
+              setEditForm(prev => ({
+                ...prev,
+                question: {
+                  ...prev.question,
+                  concepts: e.target.value
+                    .split(',')
+                    .map(concept => concept.trim())
+                    .filter(Boolean),
+                },
+              }))
+            }
+            className="mt-1"
           />
         </div>
 

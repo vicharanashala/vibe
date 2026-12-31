@@ -127,11 +127,6 @@ export default function LearningAnalytics() {
               <RecommendationCard
                 courseId={conceptCourseId}
                 versionId={conceptVersionId}
-                onOpenChatbotPrompt={(prompt) =>
-                  window.dispatchEvent(
-                    new CustomEvent('open-support-chat', {detail: prompt}),
-                  )
-                }
               />
             </div>
           )}
