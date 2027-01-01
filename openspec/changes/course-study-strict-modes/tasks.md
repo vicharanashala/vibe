@@ -68,10 +68,6 @@ Group 11 (old frontend) is an optional third PR.
 - [ ] 10.3 People tab headers "Strict progress" / "Study progress"; verify by extending `studio-people-study.spec.tsx`
 - [ ] 10.4 Run the full v3 checks (vitest, tsc, nx lint and typecheck) and `openspec validate --all --strict`; capture before/after screenshots for the PR
 
-## 11. Old frontend (optional, separate PR)
-
-- [ ] 11.1 In `frontend/src/utils/studyMode.ts` accept `'course'` as a source ("this course") and let `studyModeState` take the course as the outermost parent, wired from `teacher-course-page.tsx`; verify with its unit tests and that student flows on a computer are unchanged
-
 ## Workflow follow-up
 
 - Archive `study-mode-hide-quizzes` before archiving this change, so this change's REMOVED "Quizzes are strict-mode only" applies after its delta.

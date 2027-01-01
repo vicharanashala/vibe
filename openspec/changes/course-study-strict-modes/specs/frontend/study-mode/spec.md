@@ -26,7 +26,7 @@ On a phone, items that can't be opened in study mode by this app (quizzes, items
 
 #### Scenario: Strict-only course on a phone
 - **WHEN** a student on a phone opens a video in a course whose mode is strict only
-- **THEN** the screen says the instructor has disabled study mode for this course
+- **THEN** they see the "use a computer" screen saying the instructor has disabled study mode; the old app doesn't know about course-level settings, so it names "this lesson" rather than the course
 
 #### Scenario: Quiz on a phone
 - **WHEN** a student on a phone opens a quiz

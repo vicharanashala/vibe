@@ -13,7 +13,7 @@ Instructors can already switch study mode (#1502) and strict mode (#1623) on or 
 - **BREAKING (study-mode API):** a study-mode read of a quiz no longer fails with `STUDY_MODE_QUIZ` when study mode is allowed for it; it returns the quiz so it can be practised. The old frontend never makes that request.
 - **Study and strict numbers stay separate (confirmed).** Study progress = lessons available in study mode that were studied or practised in study mode, or completed in strict mode, over all lessons available in study mode (now including quizzes; release note: some students' study % will drop). Strict progress = strict completions only, over lessons in strict mode.
 - **v3 student app (confirmed behaviour):** the mode picker appears only when the course mode is `both`; "Study mode only" / "Strict mode only" badges in the outline; Previous/Next, Continue and next-lesson skip lessons outside the current mode; a strict link to a study-only lesson shows a short notice with one "Open in study mode" button. Quizzes reappear in study mode as practice. Strict and study numbers are labelled separately on the course page, cards and the Studio People tab.
-- **Old frontend:** keeps working unchanged against the new backend; an optional small follow-up names the course in its notices.
+- **Old frontend:** keeps working unchanged against the new backend. No frontend change is made (decided 2027-01-01); course-level settings show up there as "this lesson".
 - **Supersedes `study-mode-hide-quizzes`**, which hid quizzes in study mode. Archive it first, then this change removes that requirement.
 
 Delivery: a backend PR deployed first, then a v3 PR built on the regenerated `@vibe/api` schema that does not touch `backend/`.
@@ -30,10 +30,10 @@ Delivery: a backend PR deployed first, then a v3 PR built on the regenerated `@v
 - `backend/study-progress`: quizzes count through practice, study and strict denominators spelled out, strict completions keep counting towards study progress even after a lesson leaves strict mode.
 - `v3/study-mode`: mode picker only for both-modes courses, lessons outside the current mode, the Studio course mode setting and single "Available in" control (replaces the study-mode switches), quizzes in study mode (replaces "Quizzes are strict-mode only").
 - `v3/study-progress`: separate strict and study numbers, practised quizzes included.
-- `frontend/study-mode`: the old frontend keeps working against the changed backend; course named in its notices.
+- `frontend/study-mode`: the old frontend keeps working unchanged against the changed backend.
 
 ## Impact
 
 - **Backend:** `shared/interfaces/models.ts` (`ICourseVersion.courseMode`, `resolveStudyMode`, `resolveStrictMode`), course version transformer, `CourseVersionController`/`CourseVersionService` (`PUT .../mode`), `ModuleController`/`SectionController`/`ItemController` and services (new `availability` PUTs, at-least-one check in all setters, server-side placement in `_resolveItemModes`), `ProgressService` and the `ItemRepository`/`ProgressRepository` strict pipelines (course mode first), `StudyProgressService`, a new practice service, controller and two collections (`practiceAttempts`, `studyQuizResults`), `CourseTransferService` and `copyCourseVersion`. No migration or backfill.
 - **v3:** `@vibe/api` regen, `features/study-mode/study-mode.ts`, `features/learn/{tracks.ts,lesson-page.tsx,next-lesson.ts,quiz.tsx,quiz-api.ts,queries.ts}`, `features/courses/course-page.tsx`, `features/admin/{course-proctoring.tsx,course-content.tsx,queries.ts,course-people.tsx}`.
-- **Old frontend (`frontend/`):** no required change; optional update to `utils/studyMode.ts`.
+- **Old frontend (`frontend/`):** no change.
