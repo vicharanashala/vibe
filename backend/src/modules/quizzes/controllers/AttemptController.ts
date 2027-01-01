@@ -22,6 +22,7 @@ import {
   AttemptActions,
   getAttemptAbility,
 } from '../abilities/attemptAbilities.js';
+import {getQuizAbility, QuizActions} from '../abilities/quizAbilities.js';
 import {MongoAbility, subject} from '@casl/ability';
 import {ItemService} from '#root/modules/courses/services/ItemService.js';
 import {COURSES_TYPES} from '#courses/types.js';
@@ -44,7 +45,10 @@ import {
 } from '#quizzes/classes/validators/QuizValidator.js';
 import {QUIZZES_TYPES} from '#quizzes/types.js';
 import {IAttempt} from '#quizzes/interfaces/index.js';
-import {BadRequestErrorResponse} from '#root/shared/index.js';
+import {
+  BadRequestErrorResponse,
+  ForbiddenErrorResponse,
+} from '#root/shared/index.js';
 import {getCourseAbility} from '#root/modules/courses/abilities/courseAbilities.js';
 import {createObjectCsvStringifier} from 'csv-writer';
 import {Response, Request} from 'express';
@@ -372,18 +376,35 @@ class AttemptController {
     return attempt as IAttempt;
   }
 
+  @Authorized()
   @Get('/:quizId/attempts/export')
   @OnUndefined(200)
   @OpenAPI({
     summary: 'Export quiz attempts as CSV',
-    description: 'Exports all attempts for a specific quiz.',
+    description:
+      'Exports all attempts for a specific quiz. For admins and the staff of its course.',
+  })
+  @ResponseSchema(ForbiddenErrorResponse, {
+    description: 'You do not have permission to export quiz submissions',
+    statusCode: 403,
   })
   async exportQuizAttempts(
     @Params() params: ExportQuizAttemptsParams,
     @Res() res: Response,
     @Req() req: Request,
-     @Ability(getAttemptAbility) {ability, user},
+    @Ability(getQuizAbility) {ability},
   ): Promise<void> {
+    // The same rule as listing the quiz's submissions.
+    const {courseId, versionId} =
+      await this.itemService.getCourseAndVersionByItemId(params.quizId);
+    if (
+      !ability.can(QuizActions.View, subject('Quiz', {courseId, versionId}))
+    ) {
+      throw new ForbiddenError(
+        'You do not have permission to export quiz submissions',
+      );
+    }
+
     const result = await this.attemptService.exportQuizSubmissions(
       params.quizId,
     );
