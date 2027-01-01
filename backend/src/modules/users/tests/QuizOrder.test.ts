@@ -454,6 +454,14 @@ describe('Quizzes in lesson order', () => {
       const mine = {courseId, versionId, moduleId, sectionId};
       await newCourse();
       const foreign = await addQuiz();
+      // Enrolled in both courses, so only the course in the request is wrong.
+      await admin(
+        request(app).post(
+          `/users/${studentId}/enrollments/courses/${courseId}/versions/${versionId}`,
+        ),
+      )
+        .send({role: 'STUDENT'})
+        .expect(200);
       ({courseId, versionId, moduleId, sectionId} = mine);
       const started = await attempt(token, foreign).expect(ok(200));
 
