@@ -67,17 +67,16 @@ export class AnomalyController {
     @UploadedFile("image", {options: imageUploadOptions })
       file: Express.Multer.File,
     @Body() body: NewAnomalyData,
-    // @Ability(getAnomalyAbility) {ability,user} as it not giving permisson to post it
-    @Ability(getAnomalyAbility) {user}
+    @Ability(getAnomalyAbility) {ability, user},
   ): Promise<AnomalyData> {
     const { courseId, versionId } = body;
     const userId = user._id.toString();
     const anomalyRes = subject('Anomaly', { courseId, versionId });
-
-    // commented below as it is not allowing to post "anomalies/record/image" endpoint
-    // if (!ability.can('create', anomalyRes)) {
-    //   throw new ForbiddenError('You do not have permission to create an anomaly');
-    // }
+    if (!ability.can('create', anomalyRes)) {
+      throw new ForbiddenError(
+        'You do not have permission to create an anomaly',
+      );
+    }
 
     if (body.type === AnomalyType.FACE_RECOGNITION) {
       const { itemId, moduleId } = body;
