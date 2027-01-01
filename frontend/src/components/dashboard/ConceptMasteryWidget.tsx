@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Target, CheckCircle2, TrendingUp, ArrowUpRight, BrainCircuit } from "lucide-react";
+import { AlertCircle, CheckCircle2, TrendingUp, ArrowUpRight, BrainCircuit } from "lucide-react";
 import {useGetLearningGaps} from "@/hooks/use-concept-gap";
 
 interface ConceptMasteryWidgetProps {
@@ -35,19 +35,7 @@ export const ConceptMasteryWidget: React.FC<ConceptMasteryWidgetProps> = ({
   }
 
   if (error || !gapsReport || gapsReport.totalConceptsEvaluated === 0) {
-    return (
-      <Card className="border border-border/60 bg-card/80">
-        <CardHeader className="pb-2">
-          <div className="flex items-center space-x-2">
-            <BrainCircuit className="w-5 h-5 text-primary" />
-            <CardTitle className="text-lg font-bold">Concept Mastery Tracker</CardTitle>
-          </div>
-          <CardDescription className="text-xs">
-            Complete your first quiz assessment to unlock concept-wise accuracy analytics.
-          </CardDescription>
-        </CardHeader>
-      </Card>
-    );
+    return null;
   }
 
   // Combine and sort concepts weakest first

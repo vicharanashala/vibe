@@ -145,7 +145,6 @@ class Question implements Partial<IQuestion> {
   @IsOptional()
   @IsArray()
   @IsString({each: true})
-  @ArrayMinSize(1)
   @JSONSchema({
     description: 'Concepts assessed by this question',
     type: 'array',

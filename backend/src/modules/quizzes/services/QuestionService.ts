@@ -277,6 +277,10 @@ class QuestionService extends BaseService {
           `Cannot change question type from ${question.type} to ${updatedQuestion.type}`,
         );
       }
+      if ((updatedQuestion as BaseQuestion & {concepts?: string[]}).concepts === undefined) {
+        (updatedQuestion as BaseQuestion & {concepts?: string[]}).concepts =
+          (question as BaseQuestion & {concepts?: string[]}).concepts;
+      }
       const {_id, ...questionData} = updatedQuestion;
       const updated = await this.questionRepository.update(
         questionId,

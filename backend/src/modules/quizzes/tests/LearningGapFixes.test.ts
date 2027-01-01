@@ -1,7 +1,70 @@
 import {describe, expect, it, vi} from 'vitest';
+import {plainToInstance} from 'class-transformer';
+import {validate} from 'class-validator';
 import {LearningGapAnalyzerService} from '../services/LearningGapAnalyzerService.js';
+import {QuestionService} from '../services/QuestionService.js';
+import {Question} from '../classes/validators/QuestionValidator.js';
 
 describe('Learning gap fixes', () => {
+  it('allows a question to save with no concepts', async () => {
+    const question = plainToInstance(Question, {
+      text: 'What is binary search?',
+      type: 'DESCRIPTIVE',
+      isParameterized: false,
+      concepts: [],
+      parameters: [],
+    });
+
+    const errors = await validate(question);
+    expect(errors.filter(error => error.property === 'concepts')).toHaveLength(0);
+  });
+
+  it('preserves existing concepts when editing omits them', async () => {
+    const session = {
+      startTransaction: vi.fn(),
+      commitTransaction: vi.fn(),
+      endSession: vi.fn(),
+      inTransaction: vi.fn().mockReturnValue(false),
+      abortTransaction: vi.fn(),
+    };
+    const client = {startSession: vi.fn().mockReturnValue(session)};
+    const database = {getClient: vi.fn().mockResolvedValue(client)};
+    const update = vi.fn().mockImplementation((_id, updateData) =>
+      Promise.resolve({_id: {toString: () => '507f1f77bcf86cd799439012'}, ...updateData}),
+    );
+    const questionRepository = {
+      getById: vi.fn().mockResolvedValue({
+        _id: {_id: '507f1f77bcf86cd799439012'},
+        type: 'DESCRIPTIVE',
+        concepts: ['Binary search', 'Recursion'],
+      }),
+      update,
+    };
+    const service = new QuestionService(
+      questionRepository as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      database as any,
+    );
+
+    await service.update('507f1f77bcf86cd799439012', {
+      text: 'Updated question',
+      type: 'DESCRIPTIVE',
+      isParameterized: false,
+    } as any);
+
+    expect(update).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439012',
+      expect.objectContaining({
+        concepts: ['Binary search', 'Recursion'],
+      }),
+      session,
+    );
+  });
+
   it('stores partial score proportionally for concept mastery', async () => {
     const upsertMastery = vi.fn();
     const attemptRepo = {

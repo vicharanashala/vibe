@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { BookOpen, AlertTriangle, Sparkles, HelpCircle, ArrowRight, CheckCircle2, MessageSquare, Video } from "lucide-react";
+import { AlertTriangle, Sparkles, HelpCircle, ArrowRight, MessageSquare, Video } from "lucide-react";
 import { useGetRecommendations } from "@/hooks/use-concept-gap";
 
 interface RecommendationCardProps {
@@ -39,19 +39,7 @@ export const RecommendationCard: React.FC<RecommendationCardProps> = ({
   }
 
   if (recommendations.length === 0) {
-    return (
-      <Card className="border-2 border-emerald-500/30 bg-emerald-500/5">
-        <CardContent className="p-6 text-center space-y-3">
-          <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto text-emerald-600">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <h4 className="text-lg font-bold text-foreground">No Weak Areas Identified!</h4>
-          <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Great job! You achieved high accuracy across all evaluated concepts for this assessment.
-          </p>
-        </CardContent>
-      </Card>
-    );
+    return null;
   }
 
   return (

@@ -37,7 +37,7 @@ export default function ChatWindow({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [ratedQuestionIds, setRatedQuestionIds] = useState<Set<string>>(new Set());
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const { sendMessage, rateResolution } = useSupportChat();
   const sentInitialPromptRef = useRef<string>();
 
@@ -138,8 +138,8 @@ export default function ChatWindow({
     <div className='flex flex-col h-full'>
       {/* Header */}
       <div className='bg-blue-600 text-white px-4 py-3 rounded-t-lg'>
-        <h3 className='font-semibold text-sm'>Learning Assistant</h3>
-        <p className='text-xs opacity-90'>Ask about course concepts and technical issues</p>
+        <h3 className='font-semibold text-sm'>Support Chat</h3>
+        <p className='text-xs opacity-90'>Ask a support question</p>
       </div>
 
       {/* Messages Container */}
