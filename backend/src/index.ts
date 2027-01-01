@@ -6,12 +6,13 @@ await import('./instrument.js');
 import * as Sentry from '@sentry/node';
 import express from 'express';
 // import session from 'express-session'
-import { useExpressServer, RoutingControllersOptions } from 'routing-controllers';
-import { appConfig } from './config/app.js';
-import { loggingHandler } from './shared/middleware/loggingHandler.js';
-import { generateOpenAPISpec } from './shared/functions/generateOpenApiSpec.js';
-import { getContainer, loadAppModules } from './bootstrap/loadModules.js';
-import { createRateLimiter, HttpErrorHandler, MongoDatabase } from './shared/index.js';
+import {useExpressServer, RoutingControllersOptions} from 'routing-controllers';
+import {appConfig} from './config/app.js';
+import {loggingHandler} from './shared/middleware/loggingHandler.js';
+import {generateOpenAPISpec} from './shared/functions/generateOpenApiSpec.js';
+import {getContainer, loadAppModules} from './bootstrap/loadModules.js';
+import {HttpErrorHandler, MongoDatabase} from './shared/index.js';
+import {RateLimitMiddleware} from './shared/middleware/RateLimitMiddleware.js';
 import { apiReference } from '@scalar/express-api-reference';
 import { printStartupSummary } from './utils/logDetails.js';
 import type { CorsOptions } from 'cors';
@@ -21,11 +22,11 @@ import { startCron } from './utils/startCron.js';
 import { GLOBAL_TYPES } from './types.js';
 
 const app = express();
-const globalRateLimiter = createRateLimiter();
 
-// app.use(globalRateLimiter);
 app.use(loggingHandler);
 
+// One proxy (Cloud Run's) in front. With another, such as a load balancer, this
+// must be 2, or every signed-out visitor shares one address in the rate limit.
 app.set('trust proxy', 1);
 
 
@@ -43,7 +44,7 @@ const corsOptions: CorsOptions = {
 
 const moduleOptions: RoutingControllersOptions = {
   controllers: controllers,
-  middlewares: [HttpErrorHandler],
+  middlewares: [RateLimitMiddleware, HttpErrorHandler],
   routePrefix: appConfig.routePrefix,
   authorizationChecker: authorizationChecker,
   currentUserChecker: currentUserChecker,
