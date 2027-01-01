@@ -3,6 +3,7 @@ import {USERS_TYPES} from './types.js';
 import {EnrollmentRepository} from '#root/shared/database/providers/mongo/repositories/EnrollmentRepository.js';
 import {ProgressRepository} from '#root/shared/database/providers/mongo/repositories/ProgressRepository.js';
 import {StudyViewRepository} from '#root/shared/database/providers/mongo/repositories/StudyViewRepository.js';
+import {StudyQuizResultRepository} from '#root/shared/database/providers/mongo/repositories/StudyQuizResultRepository.js';
 import {StudyProgressService} from './services/StudyProgressService.js';
 import {EnrollmentController} from './controllers/EnrollmentController.js';
 import {ProgressController} from './controllers/ProgressController.js';
@@ -29,6 +30,10 @@ export const usersContainerModule = new ContainerModule(options => {
   options
     .bind(USERS_TYPES.StudyViewRepo)
     .to(StudyViewRepository)
+    .inSingletonScope();
+  options
+    .bind(USERS_TYPES.StudyQuizResultRepo)
+    .to(StudyQuizResultRepository)
     .inSingletonScope();
   options
     .bind(USERS_TYPES.StudyProgressService)

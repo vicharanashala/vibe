@@ -1,9 +1,12 @@
-import rateLimit, { RateLimitRequestHandler } from 'express-rate-limit';
+import rateLimit, {RateLimitRequestHandler} from 'express-rate-limit';
+import type {Request} from 'express';
 
 interface LimiterOptions {
   windowMs?: number;        // Time window in milliseconds
   max?: number;             // Max requests per window per IP
   message?: object | string;
+  /** Who a request counts against; the client IP when not given. */
+  keyGenerator?: (req: Request) => string;
 }
 
 /**
@@ -20,5 +23,6 @@ export const createRateLimiter = (options?: LimiterOptions): RateLimitRequestHan
       status: 429,
       error: 'Too many requests, please try again later.',
     },
+    ...(options?.keyGenerator ? {keyGenerator: options.keyGenerator} : {}),
   });
 };
