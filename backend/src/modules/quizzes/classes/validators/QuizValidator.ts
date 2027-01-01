@@ -33,12 +33,39 @@ import {
   IsIn,
   IsEmpty,
   IsObject,
+  ValidateIf,
+  ArrayMaxSize,
+  MaxLength,
 } from 'class-validator';
 import {JSONSchema} from 'class-validator-jsonschema';
 import {ObjectId} from 'mongodb';
 import {QuestionBankRef} from '../transformers/QuestionBank.js';
 import {QuestionType} from '#root/shared/interfaces/quiz.js';
 import {Question} from './QuestionValidator.js';
+
+/** Upper bounds on quiz answer payloads. */
+const MAX_ANSWERS_PER_ATTEMPT = 500;
+const MAX_LOT_ITEMS_PER_ANSWER = 100;
+const MAX_DESCRIPTIVE_ANSWER_LENGTH = 20000;
+
+const ANSWER_QUESTION_TYPES = [
+  'SELECT_ONE_IN_LOT',
+  'SELECT_MANY_IN_LOT',
+  'ORDER_THE_LOTS',
+  'NUMERIC_ANSWER_TYPE',
+  'DESCRIPTIVE',
+];
+
+/**
+ * An optional Mongo ID. The frontend sends unset IDs as an empty string, so
+ * '', null and undefined are accepted as "not provided".
+ */
+const IsOptionalMongoId = (): PropertyDecorator => (target, propertyKey) => {
+  ValidateIf(
+    (_obj, value) => value !== undefined && value !== null && value !== '',
+  )(target, propertyKey);
+  IsMongoId()(target, propertyKey);
+};
 
 class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
   @IsMongoId()
@@ -235,6 +262,7 @@ class SOLAnswer {
 
 class SMLAnswer {
   @IsArray()
+  @ArrayMaxSize(MAX_LOT_ITEMS_PER_ANSWER)
   @IsMongoId({each: true})
   @IsNotEmpty()
   @JSONSchema({
@@ -268,6 +296,7 @@ class Order {
 
 class OTLAnswer {
   @IsArray()
+  @ArrayMaxSize(MAX_LOT_ITEMS_PER_ANSWER)
   @ValidateNested({each: true})
   @Type(() => Order)
   @IsNotEmpty()
@@ -294,6 +323,7 @@ class NATAnswer {
 class DESAnswer {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(MAX_DESCRIPTIVE_ANSWER_LENGTH)
   @JSONSchema({
     description: 'Descriptive answer text',
     type: 'string',
@@ -321,6 +351,7 @@ class QuestionAnswer implements IQuestionAnswer {
   questionId: string;
 
   @IsString()
+  @IsIn(ANSWER_QUESTION_TYPES)
   @JSONSchema({
     description: 'Type of the question',
     type: 'string',
@@ -380,11 +411,12 @@ class QuestionAnswer implements IQuestionAnswer {
       case 'DESCRIPTIVE':
         return DESAnswer;
       default:
-        throw new Error(
-          `Unsupported question type: ${type.object.questionType}`,
-        );
+        // An unsupported questionType is rejected by @IsIn above (400);
+        // throwing here would surface as a 500 instead.
+        return Object;
     }
   })
+  @IsObject()
   @IsNotEmpty()
   answer: Answer;
 
@@ -421,17 +453,46 @@ class QuestionDetails implements IQuestionDetails {
   parameterMap?: ParameterMap;
 }
 
-class QuestionAnswersBody {
-  @IsOptional()
+const answersSchema = {
+  description: 'Answers for the quiz attempt, at most one per question',
+  type: 'array',
+  items: {$ref: '#/components/schemas/QuestionAnswer'},
+} as const;
+
+class StartAttemptBody {
+  @IsOptionalMongoId()
+  @JSONSchema({
+    description: 'Cohort ID, if the course uses cohorts',
+    type: 'string',
+  })
+  cohortId?: string;
+}
+
+class SaveAttemptBody {
   @IsArray()
+  @ArrayMaxSize(MAX_ANSWERS_PER_ATTEMPT)
   @ValidateNested({each: true})
   @Type(() => QuestionAnswer)
-  @JSONSchema({
-    description: 'Array of answers for the quiz',
-    type: 'array',
-    items: {$ref: '#/components/schemas/QuestionAnswer'},
-  })
+  @JSONSchema(answersSchema)
   answers: QuestionAnswer[];
+
+  @IsOptionalMongoId()
+  @JSONSchema({
+    description: 'Cohort ID, if the course uses cohorts',
+    type: 'string',
+  })
+  cohortId?: string;
+}
+
+class SubmitAttemptBody {
+  // Answers may be left out only when the attempt is being skipped.
+  @ValidateIf(o => o.isSkipped !== true || o.answers !== undefined)
+  @IsArray()
+  @ArrayMaxSize(MAX_ANSWERS_PER_ATTEMPT)
+  @ValidateNested({each: true})
+  @Type(() => QuestionAnswer)
+  @JSONSchema(answersSchema)
+  answers?: QuestionAnswer[];
 
   @IsOptional()
   @IsBoolean()
@@ -441,7 +502,35 @@ class QuestionAnswersBody {
     example: true,
   })
   isSkipped?: boolean;
+
+  @IsOptionalMongoId()
+  @JSONSchema({description: 'Course ID', type: 'string'})
+  courseId?: string;
+
+  @IsOptionalMongoId()
+  @JSONSchema({description: 'Course version ID', type: 'string'})
+  courseVersionId?: string;
+
+  @IsOptionalMongoId()
+  @JSONSchema({description: 'Watch-time item ID for the quiz', type: 'string'})
+  watchItemId?: string;
+
+  @IsOptionalMongoId()
+  @JSONSchema({
+    description: 'Cohort ID, if the course uses cohorts',
+    type: 'string',
+  })
+  cohortId?: string;
+
+  @IsOptionalMongoId()
+  @JSONSchema({description: 'Module ID', type: 'string'})
+  moduleId?: string;
+
+  @IsOptionalMongoId()
+  @JSONSchema({description: 'Section ID', type: 'string'})
+  sectionId?: string;
 }
+
 class SubmitFeedbackBody {
   @IsObject()
   @JSONSchema({
@@ -1636,22 +1725,6 @@ class GetAllQuestionBanksResponse {
   })
   questionBanks: IQuestionBankRef[];
 }
- interface QuestionAnswer {
-  questionId: string;
-  questionType: QuestionType;
-  answer: Answer;
-}
-
-export interface QuestionAnswersBodydto {
-  answers: QuestionAnswer[];
-  isSkipped?: boolean;
-  courseId?: string;
-  courseVersionId?: string;
-  watchItemId?: string;
-  cohortId?: string;
-  moduleId?: string;
-  sectionId?: string;
-}
 
 export {
   CreateAttemptParams,
@@ -1662,7 +1735,9 @@ export {
   CreateAttemptResponse,
   SubmitAttemptResponse,
   GetAttemptResponse,
-  QuestionAnswersBody,
+  StartAttemptBody,
+  SaveAttemptBody,
+  SubmitAttemptBody,
   AddQuestionBankBody,
   EditQuestionBankBody,
   RegradeSubmissionBody,
@@ -1696,7 +1771,9 @@ export const QUIZ_VALIDATORS = [
   CreateAttemptResponse,
   SubmitAttemptResponse,
   GetAttemptResponse,
-  QuestionAnswersBody,
+  StartAttemptBody,
+  SaveAttemptBody,
+  SubmitAttemptBody,
   AddQuestionBankBody,
   EditQuestionBankBody,
   RegradeSubmissionBody,
