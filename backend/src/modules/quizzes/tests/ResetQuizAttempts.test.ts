@@ -297,6 +297,21 @@ describe('Reset quiz attempts', () => {
       .expect(ok(200));
   }
 
+  /** Moves the student to a new cohort; returns the body that names it. */
+  async function joinCohort(studentId: string): Promise<{cohortId: string}> {
+    const cohortId = new ObjectId();
+    const enrollments = await db.getCollection<any>('enrollment');
+    const result = await enrollments.updateOne(
+      {
+        userId: {$in: [studentId, new ObjectId(studentId)]},
+        courseVersionId: new ObjectId(versionId),
+      },
+      {$set: {cohortId}},
+    );
+    expect(result.matchedCount).toBe(1);
+    return {cohortId: cohortId.toString()};
+  }
+
   /** Starts attempts until the quiz refuses; returns how many it allowed. */
   async function useAllAttempts(
     token: string,
@@ -349,7 +364,7 @@ describe('Reset quiz attempts', () => {
     const quiz = await addQuiz();
     await setLimit(quiz, 2);
     const {token, studentId} = await enroll();
-    const cohort = {cohortId: new ObjectId().toString()};
+    const cohort = await joinCohort(studentId);
     await useAllAttempts(token, quiz, cohort);
     expect((await metricsOf(studentId, quiz))[0].cohortId.toString()).toBe(
       cohort.cohortId,
@@ -474,9 +489,9 @@ describe('Reset quiz attempts', () => {
       const quiz = await addQuiz();
       await setLimit(quiz, 3);
       const {token, studentId} = await enroll();
-      const first = {cohortId: new ObjectId().toString()};
-      const second = {cohortId: new ObjectId().toString()};
+      const first = await joinCohort(studentId);
       await useAllAttempts(token, quiz, first);
+      const second = await joinCohort(studentId);
       await attempt(token, quiz, second).expect(ok(200));
 
       await editQuiz(quiz, {maxAttempts: 5});
