@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader, Send } from 'lucide-react';
-import useSupportChat from '@/hooks/useSupportChat';
+import useSupportChat, {
+  getVerifiedUserId,
+  isSameAuthenticatedUser,
+  normalizeUserId,
+} from '@/hooks/useSupportChat';
+import { useAuthStore } from '@/store/auth-store';
 import { FAQCategory } from '@/modules/supportChat/types';
 
 interface EscalationFormProps {
   questionId: string;
   /** The page the learner was on, shown so they know it travels with the report. */
   page?: string;
+  initialSubmitted?: boolean;
   onSubmitted?: () => void;
 }
 
@@ -28,6 +34,7 @@ const MIN_DETAIL_LENGTH = 10;
 export default function EscalationForm({
   questionId,
   page,
+  initialSubmitted = false,
   onSubmitted,
 }: EscalationFormProps) {
   const [open, setOpen] = useState(false);
@@ -35,37 +42,54 @@ export default function EscalationForm({
   const [details, setDetails] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState(initialSubmitted);
   const [error, setError] = useState<string | null>(null);
+  const userId = useAuthStore((state) => normalizeUserId(state.user?.uid));
 
   const { submitEscalation } = useSupportChat();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (details.trim().length < MIN_DETAIL_LENGTH || submitting) return;
+    const ownerUserId = getVerifiedUserId();
+    if (
+      details.trim().length < MIN_DETAIL_LENGTH ||
+      submitting ||
+      !ownerUserId ||
+      ownerUserId !== userId
+    ) {
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
 
     try {
-      await submitEscalation(questionId, {
-        category,
-        details: details.trim(),
-        contactEmail: contactEmail.trim() || undefined,
-      });
+      await submitEscalation(
+        questionId,
+        {
+          category,
+          details: details.trim(),
+          contactEmail: contactEmail.trim() || undefined,
+        },
+        ownerUserId
+      );
+      if (!isSameAuthenticatedUser(ownerUserId)) return;
       setSubmitted(true);
       onSubmitted?.();
     } catch (submitError) {
+      if (!isSameAuthenticatedUser(ownerUserId)) return;
       console.error('Failed to submit issue report:', submitError);
       setError("That didn't go through. Please try again.");
     } finally {
-      setSubmitting(false);
+      if (isSameAuthenticatedUser(ownerUserId)) {
+        setSubmitting(false);
+      }
     }
   };
 
   if (submitted) {
     return (
-      <div className='ml-8 rounded border border-green-200 bg-green-50 p-3 text-xs text-green-800'>
+      <div className='ml-8 rounded border border-green-200 bg-green-50 p-3 text-xs text-green-800 dark:border-green-800/60 dark:bg-green-950/40 dark:text-green-200'>
         <CheckCircle2 className='mr-1 inline h-3 w-3' />
         Reported. The support team can see your issue and will get back to you.
       </div>
@@ -74,7 +98,7 @@ export default function EscalationForm({
 
   if (!open) {
     return (
-      <div className='ml-8 space-y-2 rounded border-l-2 border-blue-400 bg-blue-50 p-2 text-xs text-blue-700'>
+      <div className='ml-8 space-y-2 rounded border-l-2 border-blue-400 bg-blue-50 p-2 text-xs text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-200'>
         <p>
           <AlertCircle className='mr-1 inline h-3 w-3' />
           A support team member will review this shortly.
@@ -82,7 +106,7 @@ export default function EscalationForm({
         <button
           type='button'
           onClick={() => setOpen(true)}
-          className='rounded border border-blue-300 bg-white px-2 py-1 font-medium text-blue-700 transition-colors hover:bg-blue-100'
+          className='rounded border border-blue-300 bg-background px-2 py-1 font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-700 dark:text-blue-200 dark:hover:bg-blue-900/50'
         >
           Report a technical issue
         </button>
@@ -93,11 +117,11 @@ export default function EscalationForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className='ml-8 space-y-3 rounded border border-gray-200 bg-white p-3'
+      className='ml-8 space-y-3 rounded border border-border bg-card p-3 text-card-foreground'
     >
       <div>
-        <p className='text-xs font-semibold text-gray-800'>Report a technical issue</p>
-        <p className='mt-0.5 text-[11px] text-gray-500'>
+        <p className='text-xs font-semibold text-foreground'>Report a technical issue</p>
+        <p className='mt-0.5 text-[11px] text-muted-foreground'>
           {page ? `We'll include the page you're on (${page}).` : 'Tell us what went wrong.'}
         </p>
       </div>
@@ -105,7 +129,7 @@ export default function EscalationForm({
       <div>
         <label
           htmlFor='escalation-category'
-          className='mb-1 block text-[11px] font-medium text-gray-700'
+          className='mb-1 block text-[11px] font-medium text-foreground'
         >
           What kind of issue is it?
         </label>
@@ -114,10 +138,14 @@ export default function EscalationForm({
           value={category}
           onChange={(e) => setCategory(e.target.value as FAQCategory)}
           disabled={submitting}
-          className='w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100'
+          className='w-full rounded border border-input bg-background px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-muted disabled:text-muted-foreground'
         >
           {CATEGORY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
+            <option
+              key={option.value}
+              value={option.value}
+              className='bg-background text-foreground'
+            >
               {option.label}
             </option>
           ))}
@@ -127,7 +155,7 @@ export default function EscalationForm({
       <div>
         <label
           htmlFor='escalation-details'
-          className='mb-1 block text-[11px] font-medium text-gray-700'
+          className='mb-1 block text-[11px] font-medium text-foreground'
         >
           What happened?
         </label>
@@ -139,14 +167,14 @@ export default function EscalationForm({
           disabled={submitting}
           rows={3}
           maxLength={2000}
-          className='w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100'
+          className='w-full rounded border border-input bg-background px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-muted disabled:text-muted-foreground'
         />
       </div>
 
       <div>
         <label
           htmlFor='escalation-email'
-          className='mb-1 block text-[11px] font-medium text-gray-700'
+          className='mb-1 block text-[11px] font-medium text-foreground'
         >
           Contact email (optional)
         </label>
@@ -157,11 +185,11 @@ export default function EscalationForm({
           onChange={(e) => setContactEmail(e.target.value)}
           placeholder='Only if it differs from your account email'
           disabled={submitting}
-          className='w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100'
+          className='w-full rounded border border-input bg-background px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-muted disabled:text-muted-foreground'
         />
       </div>
 
-      {error && <p className='text-[11px] text-red-600'>{error}</p>}
+      {error && <p className='text-[11px] text-red-600 dark:text-red-400'>{error}</p>}
 
       <div className='flex gap-2'>
         <button
@@ -180,7 +208,7 @@ export default function EscalationForm({
           type='button'
           onClick={() => setOpen(false)}
           disabled={submitting}
-          className='rounded border border-gray-300 px-3 py-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-50'
+          className='rounded border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
         >
           Cancel
         </button>

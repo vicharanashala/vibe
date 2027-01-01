@@ -61,7 +61,7 @@ export class ChatService {
           isFromFAQ: true,
           isEscalated: false,
           questionId: question._id!,
-          source: `From our FAQ (Added on ${retrievalResult.faq.createdAt.toLocaleDateString()})`,
+          source: this.formatFaqSource(retrievalResult.faq),
         };
       }
 
@@ -83,13 +83,65 @@ export class ChatService {
     }
   }
 
-  async getQuestionHistory(userId: ObjectId, limit: number = 50): Promise<ISupportQuestion[]> {
+  /**
+   * Loads the learner's question history and enriches FAQ-matched entries with
+   * their FAQ answer so reopening the chat restores complete bot responses.
+   */
+  async getQuestionHistory(
+    userId: ObjectId,
+    limit: number = 50,
+  ): Promise<ISupportQuestion[]> {
     try {
-      return await this.questionRepo.findByUserId(userId, limit);
+      const questions = await this.questionRepo.findByUserId(userId, limit);
+      const faqIds = Array.from(
+        new Map(
+          questions
+            .filter(q => q.matchedFaqId && ObjectId.isValid(q.matchedFaqId))
+            .map(q => {
+              const id =
+                q.matchedFaqId instanceof ObjectId
+                  ? q.matchedFaqId
+                  : new ObjectId(q.matchedFaqId);
+              return [id.toString(), id];
+            }),
+        ).values(),
+      );
+
+      if (
+        faqIds.length === 0 ||
+        typeof this.faqRepo?.findByIds !== 'function'
+      ) {
+        return questions;
+      }
+
+      const faqs = await this.faqRepo.findByIds(faqIds);
+      const faqById = new Map(
+        faqs.filter(faq => faq._id).map(faq => [faq._id!.toString(), faq]),
+      );
+
+      return questions.map(q => {
+        const faq = q.matchedFaqId
+          ? faqById.get(q.matchedFaqId.toString())
+          : undefined;
+        if (!faq) return q;
+
+        return {
+          ...q,
+          faqAnswer: faq.answer,
+          faqSource: this.formatFaqSource(faq),
+        };
+      });
     } catch (error) {
       console.error('Error fetching question history', error);
       throw error;
     }
+  }
+
+  private formatFaqSource(faq: {
+    createdAt?: Date | string;
+  }): string | undefined {
+    if (!faq.createdAt) return undefined;
+    return `From our FAQ (Added on ${new Date(faq.createdAt).toLocaleDateString()})`;
   }
 
   async getQuestion(questionId: ObjectId): Promise<ISupportQuestion | null> {

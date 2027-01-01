@@ -34,6 +34,12 @@ export class FAQRepository {
     return collection.findOne({ _id: id });
   }
 
+  async findByIds(ids: ObjectId[]): Promise<IFAQ[]> {
+    if (ids.length === 0) return [];
+    const collection = await this.getCollection();
+    return collection.find({_id: {$in: ids}}).toArray();
+  }
+
   async findAll(filters?: { isActive?: boolean; category?: FAQCategory }): Promise<IFAQ[]> {
     const collection = await this.getCollection();
     const query: any = {};

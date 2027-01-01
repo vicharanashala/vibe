@@ -18,6 +18,7 @@ function questionRepoStub(overrides: Partial<SupportQuestionRepository> = {}) {
     updateStatus: vi.fn(async () => null),
     setFaqMatch: vi.fn(async () => null),
     setEscalation: vi.fn(async () => null),
+    findByUserId: vi.fn(async () => []),
     findForAdmin: vi.fn(async () => []),
     getStats: vi.fn(async () => ({
       total: 0,
@@ -184,5 +185,119 @@ describe('SupportQuestionRepository admin filter', () => {
     expect(collection.find).toHaveBeenCalledWith({
       status: { $in: [SupportQuestionStatus.ESCALATED] },
     });
+  });
+});
+
+describe('ChatService history', () => {
+  it('enriches FAQ-matched questions with the matched FAQ answer', async () => {
+    const userId = new ObjectId();
+    const faqId = new ObjectId();
+
+    const questionRepo = questionRepoStub({
+      findByUserId: vi.fn(async () => [
+        {
+          _id: new ObjectId(),
+          userId,
+          question: 'How do I log in?',
+          matchedFaqId: faqId,
+          confidenceScore: 0.9,
+          status: SupportQuestionStatus.ANSWERED,
+          learnersSeenResponse: false,
+          createdAt: new Date('2026-08-22T10:00:00.000Z'),
+          updatedAt: new Date('2026-08-22T10:00:00.000Z'),
+        },
+        {
+          _id: new ObjectId(),
+          userId,
+          question: 'Video stops at 2:00',
+          status: SupportQuestionStatus.ESCALATED,
+          learnersSeenResponse: false,
+          createdAt: new Date('2026-08-22T10:05:00.000Z'),
+          updatedAt: new Date('2026-08-22T10:05:00.000Z'),
+        },
+      ]),
+    });
+    const faqRepo = {
+      findByIds: vi.fn(async () => [
+        {
+          _id: faqId,
+          answer: 'Sign up with your registered email.',
+          createdAt: new Date('2026-08-01T00:00:00.000Z'),
+        },
+      ]),
+    } as any;
+
+    const service = new ChatService({} as any, faqRepo, questionRepo);
+    const history = await service.getQuestionHistory(userId, 30);
+
+    expect(questionRepo.findByUserId).toHaveBeenCalledWith(userId, 30);
+    expect(faqRepo.findByIds).toHaveBeenCalledWith([faqId]);
+    expect(history[0].faqAnswer).toBe('Sign up with your registered email.');
+    expect(history[0].faqSource).toContain('From our FAQ');
+    expect(history[1].faqAnswer).toBeUndefined();
+  });
+
+  it('deduplicates matchedFaqId queries and ignores missing FAQs', async () => {
+    const userId = new ObjectId();
+    const sharedFaqId = new ObjectId();
+    const missingFaqId = new ObjectId();
+
+    const questionRepo = questionRepoStub({
+      findByUserId: vi.fn(async () => [
+        {
+          _id: new ObjectId(),
+          userId,
+          question: 'First copy?',
+          matchedFaqId: sharedFaqId,
+          status: SupportQuestionStatus.ANSWERED,
+          learnersSeenResponse: false,
+          createdAt: new Date('2026-08-22T10:00:00.000Z'),
+          updatedAt: new Date('2026-08-22T10:00:00.000Z'),
+        },
+        {
+          _id: new ObjectId(),
+          userId,
+          question: 'Second copy?',
+          matchedFaqId: new ObjectId(sharedFaqId.toString()),
+          status: SupportQuestionStatus.ANSWERED,
+          learnersSeenResponse: false,
+          createdAt: new Date('2026-08-22T10:02:00.000Z'),
+          updatedAt: new Date('2026-08-22T10:02:00.000Z'),
+        },
+        {
+          _id: new ObjectId(),
+          userId,
+          question: 'Deleted FAQ question?',
+          matchedFaqId: missingFaqId,
+          status: SupportQuestionStatus.ANSWERED,
+          learnersSeenResponse: false,
+          createdAt: new Date('2026-08-22T10:04:00.000Z'),
+          updatedAt: new Date('2026-08-22T10:04:00.000Z'),
+        },
+      ]),
+    });
+    const faqRepo = {
+      findByIds: vi.fn(async () => [
+        {
+          _id: sharedFaqId,
+          answer: 'Shared FAQ answer.',
+          createdAt: new Date('2026-08-01T00:00:00.000Z'),
+        },
+      ]),
+    } as any;
+
+    const service = new ChatService({} as any, faqRepo, questionRepo);
+    const history = await service.getQuestionHistory(userId, 50);
+
+    expect(faqRepo.findByIds).toHaveBeenCalledTimes(1);
+    const queriedIds = faqRepo.findByIds.mock.calls[0][0] as ObjectId[];
+    expect(queriedIds.map(id => id.toString())).toEqual([
+      sharedFaqId.toString(),
+      missingFaqId.toString(),
+    ]);
+    expect(history[0].faqAnswer).toBe('Shared FAQ answer.');
+    expect(history[1].faqAnswer).toBe('Shared FAQ answer.');
+    expect(history[2].faqAnswer).toBeUndefined();
+    expect(history[2].faqSource).toBeUndefined();
   });
 });

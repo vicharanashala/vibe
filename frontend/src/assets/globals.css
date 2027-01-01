@@ -76,6 +76,7 @@
 /* LIGHT MODE THEME */
 :root {
   --background: 0 0% 100%;        /* White background */
+  --foreground: 24 8% 12%;        /* Dark text on light background */
   --card: 0 0% 100%;              /* White cards/boxes */
   --card-foreground: 24 8% 12%;      /* Slightly deeper for cards */
   --popover: 0 0% 100%;
