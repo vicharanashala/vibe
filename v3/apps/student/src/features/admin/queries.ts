@@ -47,6 +47,8 @@ export interface AdminCourse {
   name: string;
   description: string;
   versions: string[];
+  /** The signed-in person's roles per version (only on courses they teach). */
+  roles?: Record<string, string[]>;
   instructors: string[];
   createdAt: string;
 }
@@ -108,6 +110,7 @@ export function useTaughtCourses(enabled = true) {
           createdAt: e.course?.createdAt ?? e.enrollmentDate,
         };
         if (!course.versions.includes(versionId)) course.versions.push(versionId);
+        course.roles = { ...course.roles, [versionId]: [...(course.roles?.[versionId] ?? []), e.role] };
         byCourse.set(courseId, course);
       }
       return [...byCourse.values()];
@@ -170,16 +173,18 @@ export interface InviteUserInput {
   /** One invite per address; the endpoint takes a batch. */
   emails: string[];
   role: 'STUDENT' | 'INSTRUCTOR';
+  /** The cohort they join (students) or see (instructors). Students need one when the course has cohorts. */
+  cohortId?: string;
 }
 
 export function useInviteUser() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ courseId, versionId, emails, role }: InviteUserInput) =>
+    mutationFn: async ({ courseId, versionId, emails, role, cohortId }: InviteUserInput) =>
       unwrap(
         await api.POST('/api/notifications/invite/courses/{courseId}/versions/{versionId}', {
           params: { path: { courseId, versionId } },
-          body: { inviteData: emails.map((email) => ({ email, role })) },
+          body: { inviteData: emails.map((email) => ({ email, role })), ...(cohortId && { cohortId: cohortId as never }) },
         }),
       ) as unknown as { invites: { inviteId: string; email: string; inviteStatus: string }[] },
     onSuccess: (_data, { courseId, versionId }) => {
@@ -622,7 +627,14 @@ export interface CourseEnrollment {
   /** Study progress (students only; null for other roles, absent on older backends). */
   studyProgress?: { studiedItems: number; totalItems: number; percentStudied: number } | null;
   completedItemsCount?: number;
-  user: { _id: string; email: string; firstName: string; lastName?: string };
+  /** The enrolment's own id. */
+  id?: string;
+  /** The student's cohort; null when they have none. */
+  cohortId?: string | null;
+  cohortName?: string | null;
+  /** The cohorts an instructor is limited to; empty means every cohort. */
+  assignedCohortIds?: string[];
+  user: { _id: string; email: string; firstName: string; lastName?: string; roles?: unknown };
 }
 
 export interface AdminUser {
@@ -729,11 +741,13 @@ export function useCourseEnrollmentsPage(
     filter?: 'STUDENT' | 'OTHER';
     sortBy?: PeopleSortBy;
     sortOrder?: 'asc' | 'desc';
+    /** Only this cohort's students. Staff aren't filtered by it. */
+    cohort?: string;
   } = {},
 ) {
-  const { page = 1, limit = PEOPLE_PAGE_SIZE, search = '', filter, sortBy, sortOrder } = opts;
+  const { page = 1, limit = PEOPLE_PAGE_SIZE, search = '', filter, sortBy, sortOrder, cohort } = opts;
   return useQuery({
-    queryKey: ['admin', 'enrollments', courseId, versionId, 'page', { page, limit, search, filter, sortBy, sortOrder }],
+    queryKey: ['admin', 'enrollments', courseId, versionId, 'page', { page, limit, search, filter, sortBy, sortOrder, cohort }],
     queryFn: async () => {
       const raw = unwrap(
         await api.GET('/api/users/enrollments/courses/{courseId}/versions/{versionId}', {
@@ -744,6 +758,7 @@ export function useCourseEnrollmentsPage(
               limit,
               ...(search && { search }),
               ...(filter && { filter }),
+              ...(cohort && { cohort }),
               ...(sortBy && { sortBy, sortOrder: sortOrder ?? 'desc' }),
             } as never,
           },
