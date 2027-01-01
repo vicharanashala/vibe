@@ -93,12 +93,13 @@ export function Ability(
         userId: user._id.toString(),
         globalRole: normalizeGlobalRole(user.roles),
         enrollments: enrollments
-          .map(enrollment => {
+          .map((enrollment): AuthenticatedUserEnrollements => {
             const role = normalizeEnrollmentRole(enrollment.role);
             return {
               courseId: enrollment.courseId.toString(),
               versionId: enrollment.courseVersionId.toString(),
               role,
+              status: enrollment.status,
               cohortIds: role
                 ? resolveEnrollmentCohorts(role, enrollment)
                 : null,

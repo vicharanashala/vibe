@@ -14,7 +14,11 @@ vi.mock('#root/shared/functions/AbilityDecorator.js', () => ({
   Ability: () =>
     createParamDecorator({
       required: false,
-      value: () => ({ability: {can: () => true}, user: {_id: USER_ID}}),
+      value: () => ({
+        ability: {can: () => true},
+        user: {_id: USER_ID},
+        authenticatedUser: {enrollments: []},
+      }),
     }),
 }));
 
@@ -46,7 +50,15 @@ const attemptService = {
 let app: express.Express;
 
 beforeAll(() => {
-  const controller = new AttemptController(attemptService as any);
+  const controller = new AttemptController(
+    attemptService as any,
+    {
+      getCourseAndVersionByItemId: async () => ({
+        courseId: COURSE_ID,
+        versionId: VERSION_ID,
+      }),
+    } as any,
+  );
   useContainer({get: () => controller} as any);
   app = express();
   useExpressServer(app, {

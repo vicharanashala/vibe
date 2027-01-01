@@ -22,7 +22,11 @@ import {
   AttemptActions,
   getAttemptAbility,
 } from '../abilities/attemptAbilities.js';
-import {subject} from '@casl/ability';
+import {MongoAbility, subject} from '@casl/ability';
+import {ItemService} from '#root/modules/courses/services/ItemService.js';
+import {COURSES_TYPES} from '#courses/types.js';
+import {AuthenticatedUser} from '#root/shared/interfaces/models.js';
+import {resolveAttemptCohort} from '../utils/functions/resolveAttemptCohort.js';
 import {
   CreateAttemptParams,
   CreateAttemptResponse,
@@ -48,6 +52,13 @@ import {hideExplanationForStartAttempt} from '../utils/functions/hideExplanation
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
 
+/** What @Ability provides about the signed-in user. */
+type AttemptCaller = {
+  ability: MongoAbility<any>;
+  user: {_id?: unknown};
+  authenticatedUser: AuthenticatedUser;
+};
+
 // Attempt bodies are parsed as JSON (see @ContentType on each route) and
 // validated strictly: unknown properties are rejected, not silently dropped.
 const ATTEMPT_BODY_OPTIONS = {
@@ -65,7 +76,29 @@ class AttemptController {
   constructor(
     @inject(QUIZZES_TYPES.AttemptService)
     private readonly attemptService: AttemptService,
+
+    @inject(COURSES_TYPES.ItemService)
+    private readonly itemService: ItemService,
   ) {}
+
+  /**
+   * Refuses anyone who isn't enrolled in the course version the quiz belongs
+   * to, and returns the cohort to record the attempt in.
+   */
+  private async authorizeAttempt(
+    action: AttemptActions,
+    quizId: string,
+    cohortId: string | undefined,
+    {ability, authenticatedUser}: AttemptCaller,
+  ): Promise<string | undefined> {
+    const place = await this.itemService.getCourseAndVersionByItemId(quizId);
+    if (!ability.can(action, subject('Attempt', {quizId, ...place}))) {
+      throw new ForbiddenError(
+        'You are not enrolled in the course this quiz belongs to',
+      );
+    }
+    return resolveAttemptCohort(authenticatedUser, place.versionId, cohortId);
+  }
 
   @OpenAPI({
     summary: 'Start a new quiz attempt',
@@ -93,19 +126,16 @@ class AttemptController {
   async attempt(
     @Params() params: CreateAttemptParams,
     @Body(ATTEMPT_BODY_OPTIONS) body: StartAttemptBody,
-    @Ability(getAttemptAbility) {ability, user},
+    @Ability(getAttemptAbility) caller: AttemptCaller,
   ): Promise<CreateAttemptResponse> {
     const {quizId} = params;
-    const userId = user._id.toString();
-
-    // Build subject context first
-    const attemptSubject = subject('Attempt', {quizId});
-
-    // if (!ability.can(AttemptActions.Start, attemptSubject)) {
-    //   throw new ForbiddenError(
-    //     'You do not have permission to start this quiz attempt',
-    //   );
-    const cohortId = body?.cohortId;
+    const userId = caller.user._id.toString();
+    const cohortId = await this.authorizeAttempt(
+      AttemptActions.Start,
+      quizId,
+      body?.cohortId,
+      caller,
+    );
 
     const attempt = await this.attemptService.attempt(userId, quizId, cohortId);
 
@@ -133,28 +163,25 @@ class AttemptController {
   async save(
     @Params() params: SaveAttemptParams,
     @Body({...ATTEMPT_BODY_OPTIONS, required: true}) body: SaveAttemptBody,
-    @Ability(getAttemptAbility) {ability, user},
+    @Ability(getAttemptAbility) caller: AttemptCaller,
   ): Promise<{
     status: 'saved' | 'failed to save';
     message?: string;
   }> {
     const {quizId, attemptId} = params;
-    const userId = user._id.toString();
-    // Build subject context first
-    const attemptSubject = subject('Attempt', {quizId});
-
-    // if (!ability.can(AttemptActions.Save, attemptSubject)) {
-    //   throw new ForbiddenError(
-    //     'You do not have permission to save this quiz attempt',
-    //   );
-    // }
-// console.log('cohort in save controller----', body.cohortId, user);
+    const userId = caller.user._id.toString();
+    const cohortId = await this.authorizeAttempt(
+      AttemptActions.Save,
+      quizId,
+      body.cohortId,
+      caller,
+    );
     const result = await this.attemptService.save(
       userId,
       quizId,
       attemptId,
       body.answers,
-      body.cohortId,
+      cohortId,
     );
 
     return result;
@@ -184,18 +211,25 @@ class AttemptController {
   async submit(
     @Params() params: SubmitAttemptParams,
     @Body({...ATTEMPT_BODY_OPTIONS, required: true}) body: SubmitAttemptBody,
-    @Ability(getAttemptAbility) {ability, user},
+    @Ability(getAttemptAbility) caller: AttemptCaller,
   ): Promise<SubmitAttemptResponse> {
     const {quizId, attemptId} = params;
-    const { isSkipped, answers, courseId, courseVersionId, watchItemId, cohortId, moduleId, sectionId } = body;
-    const userId = user._id.toString();
-    // Build subject context first
-    const attemptSubject = subject('Attempt', {quizId});
-    // if (!ability.can(AttemptActions.Submit, attemptSubject)) {
-    //   throw new ForbiddenError(
-    //     'You do not have permission to submit this quiz attempt',
-    //   );
-    // }
+    const {
+      isSkipped,
+      answers,
+      courseId,
+      courseVersionId,
+      watchItemId,
+      moduleId,
+      sectionId,
+    } = body;
+    const userId = caller.user._id.toString();
+    const cohortId = await this.authorizeAttempt(
+      AttemptActions.Submit,
+      quizId,
+      body.cohortId,
+      caller,
+    );
 
     try {
       const result = await this.attemptService.submit(

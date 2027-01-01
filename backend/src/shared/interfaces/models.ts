@@ -1242,6 +1242,8 @@ export interface AuthenticatedUserEnrollements {
   courseId: string;
   versionId: string;
   role: 'STUDENT' | 'INSTRUCTOR' | 'MANAGER' | 'TA' | 'STAFF';
+  /** Absent on older enrollments, which count as active. */
+  status?: EnrollmentStatus;
   /**
    * Cohorts this enrollment confines the caller to.
    *

@@ -1,13 +1,7 @@
 
 import { AbilityBuilder, MongoAbility } from '@casl/ability';
-import {
-  AuthenticatedUser,
-  AuthenticatedUserEnrollements,
-} from '#root/shared/interfaces/models.js';
-import { AttemptScope, createAbilityBuilder } from './types.js';
-import { getFromContainer, InternalServerError } from 'routing-controllers';
-import { ProgressService } from '#root/modules/users/services/ProgressService.js';
-import { CourseSettingService } from '#root/modules/setting/index.js';
+import {AuthenticatedUser} from '#root/shared/interfaces/models.js';
+import {AttemptScope, createAbilityBuilder} from './types.js';
 
 // Actions
 export enum AttemptActions {
@@ -16,6 +10,12 @@ export enum AttemptActions {
   Save = 'save',
   Submit = 'submit',
 }
+
+const TAKE_QUIZ = [
+  AttemptActions.Start,
+  AttemptActions.Save,
+  AttemptActions.Submit,
+];
 
 // Subjects
 export type AttemptSubjectType = AttemptScope | 'Attempt';
@@ -33,90 +33,39 @@ export async function setupAttemptAbilities(
   builder: AbilityBuilder<any>,
   user: AuthenticatedUser,
 ) {
-  const { can, cannot } = builder;
+  const {can} = builder;
 
   if (user.globalRole === 'admin') {
     can('manage', 'Attempt');
     return;
   }
 
-  const progressService = getFromContainer(ProgressService);
-  const courseSettingService = getFromContainer(CourseSettingService);
+  // Who may take a quiz depends only on enrollment. Lesson order, locks and the
+  // attempt limit are checked when the attempt starts.
+  for (const enrollment of user.enrollments) {
+    if (enrollment.status === 'INACTIVE') continue;
+    const courseBounded = {courseId: enrollment.courseId};
+    const courseVersionBounded = {
+      courseId: enrollment.courseId,
+      versionId: enrollment.versionId,
+    };
 
-  // Use Promise.all to handle async operations properly
-  await Promise.all(
-    user.enrollments.map(async (enrollment: AuthenticatedUserEnrollements) => {
-      const courseBounded = { courseId: enrollment.courseId };
-      const courseVersionBounded = {
-        courseId: enrollment.courseId,
-        versionId: enrollment.versionId,
-      };
-
-      switch (enrollment.role) {
-        case 'STUDENT':
-          let progress;
-          try {
-            progress = await progressService.getUserProgress(
-              user.userId,
-              enrollment.courseId,
-              enrollment.versionId,
-            );
-          } catch (error) {
-            progress = null;
-          }
-
-          const completedItems = await progressService.getCompletedItems(
-            user.userId,
-            enrollment.courseId,
-            enrollment.versionId,
-          );
-
-          if (!progress) {
-            const basicAttemptBounded = {
-              courseId: enrollment.courseId,
-              versionId: enrollment.versionId,
-            };
-            can(AttemptActions.Start, 'Attempt', basicAttemptBounded);
-            can(AttemptActions.Save, 'Attempt', basicAttemptBounded);
-            can(AttemptActions.Submit, 'Attempt', basicAttemptBounded);
-            break;
-          }
-          // fetch courseVersion (to get linearProgression flag)
-          const courseSettings = await courseSettingService.readCourseSettings(
-            enrollment.courseId,
-            enrollment.versionId,
-          );
-
-          const linearProgressionEnabled =
-            courseSettings?.settings?.linearProgressionEnabled ?? true;
-
-          const allowedItemIds = [...completedItems];
-          if (progress.currentItem) {
-            allowedItemIds.push(progress.currentItem.toString());
-          }
-
-          const attemptBounded: { quizId?: any } = {};
-
-          if (linearProgressionEnabled) {
-            attemptBounded.quizId = { $in: allowedItemIds };
-          }
-          can(AttemptActions.Start, 'Attempt', attemptBounded);
-          can(AttemptActions.Save, 'Attempt', attemptBounded);
-          can(AttemptActions.Submit, 'Attempt', attemptBounded);
-          break;
-        case 'INSTRUCTOR':
-          // Instructor == admin, scoped to their own courses.
-          can('manage', 'Attempt', courseBounded);
-          break;
-        case 'MANAGER':
-          can('manage', 'Attempt', courseBounded);
-          break;
-        case 'TA':
-          can(AttemptActions.View, 'Attempt', courseVersionBounded);
-          break;
-      }
-    }),
-  );
+    switch (enrollment.role) {
+      // Instructor == admin, scoped to their own courses.
+      case 'INSTRUCTOR':
+      case 'MANAGER':
+        can('manage', 'Attempt', courseBounded);
+        break;
+      case 'TA':
+        can(AttemptActions.View, 'Attempt', courseVersionBounded);
+        can(TAKE_QUIZ, 'Attempt', courseVersionBounded);
+        break;
+      case 'STUDENT':
+      case 'STAFF':
+        can(TAKE_QUIZ, 'Attempt', courseVersionBounded);
+        break;
+    }
+  }
 }
 
 /**
