@@ -52,6 +52,10 @@ import {
 import { UserQuizMetrics } from '../classes/transformers/UserQuizMetrics.js';
 import { Attempt } from '../classes/transformers/Attempt.js';
 import {
+  submissionTiming,
+  totalTimeLimit,
+} from '#quizzes/utils/functions/submissionTiming.js';
+import {
   FeedbackSubmissionItem,
   QuizItem,
 } from '#root/modules/courses/classes/transformers/Item.js';
@@ -607,7 +611,13 @@ class AttemptService extends BaseService {
 
       //5. Create a new attempt
 
-      const newAttempt = new Attempt(quizObjecId, userObjecId, questionDetails, cohortObjectId);
+      const newAttempt = new Attempt(
+        quizObjecId,
+        userObjecId,
+        questionDetails,
+        cohortObjectId,
+        totalTimeLimit(questionRenderViews),
+      );
 
       const attemptId = await this.attemptRepository.create(
         newAttempt,
@@ -746,6 +756,16 @@ class AttemptService extends BaseService {
         new ObjectId(userId),
         new ObjectId(attemptId),
         cohortId ? new ObjectId(cohortId) : undefined
+      );
+      const attempt = await this.attemptRepository.getById(
+        attemptId,
+        quizId,
+        cohortId,
+        session,
+      );
+      Object.assign(
+        submission,
+        submissionTiming(attempt, submission.submittedAt),
       );
       submissionId = await this.submissionRepository.create(
         submission,

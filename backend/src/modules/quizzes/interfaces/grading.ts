@@ -52,6 +52,8 @@ interface IAttempt {
   questionDetails: IQuestionDetails[]; // List of question IDs in the quiz
   answers?: IQuestionAnswer[];
   isSkipped?: boolean;
+  /** Total time limit when the attempt started, if every question had one. */
+  timeLimitSeconds?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -140,6 +142,10 @@ interface ISubmission {
   userId: string | ObjectId;
   attemptId: string | ObjectId;
   submittedAt: Date;
+  /** Time from starting the attempt to submitting it, by the server's clock. */
+  timeTakenSeconds?: number;
+  /** Set when the time taken is worth an instructor's look. */
+  timingFlag?: 'TOO_FAST' | 'OVER_TIME';
   gradingResult?: IGradingResult; // Result of the grading process
   cohortId?: ID;
 }

@@ -18,6 +18,8 @@ class Submission implements ISubmission {
   userId: string | ObjectId;
   attemptId: string | ObjectId;
   submittedAt: Date;
+  timeTakenSeconds?: number;
+  timingFlag?: ISubmission['timingFlag'];
   gradingResult?: IGradingResult;
   cohortId?: ID;
 
