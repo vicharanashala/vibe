@@ -309,6 +309,8 @@ export interface CreateAttemptResponse {
   attemptId: string;
   questionRenderViews: QuestionRenderView[];
   userAttempts: number;
+  /** Set by the server: the quiz allows skipping and enough attempts have been made. */
+  canSkip?: boolean;
 }
 
 export interface SubmitAttemptResponse {

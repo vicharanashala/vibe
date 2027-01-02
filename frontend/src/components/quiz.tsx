@@ -39,7 +39,6 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
   deadline,
   approximateTimeToComplete,
   allowHint,
-  allowSkip,
   showCorrectAnswersAfterSubmission,
   showExplanationAfterSubmission,
   showScoreAfterSubmission,
@@ -105,6 +104,8 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
   const { currentCourse, setWatchItemId } = useCourseStore();
   const { mutateAsync: attemptQuiz, isPending, error: attemptError, data: attemptData } = useAttemptQuiz();
   const [attempts, setAttempts] = useState<number>(0);
+  // Whether the server allows skipping on this attempt (quiz rule + attempt count).
+  const [canSkip, setCanSkip] = useState<boolean>(false);
   const { mutateAsync: submitQuiz, isPending: isSubmitting, error: submitError } = useSubmitQuiz();
   const { mutateAsync: saveQuiz, isPending: isSaving, error: saveError } = useSaveQuiz();
   const startItem = useStartItem();
@@ -953,6 +954,7 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
 
       // Update the attempt count when a new attempt is created
       setAttempts(attemptData.userAttempts);
+      setCanSkip(attemptData.canSkip === true);
     }
   }, [attemptData]);
 
@@ -2201,8 +2203,8 @@ const Quiz = forwardRef<QuizRef, QuizProps>(({
 
         {/* Navigation */}
         <div className="flex justify-between items-center">
-          {/* Skip button (shown after 5 attempts) */}
-          {(attempts >= 5 && allowSkip == true) && (
+          {/* Skip button: the server decides (quiz allows skipping, enough attempts) */}
+          {canSkip && (
             <Button
               // variant="outline"
               onClick={handleSkipQuiz}
