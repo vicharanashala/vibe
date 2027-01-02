@@ -1,12 +1,11 @@
-import rateLimit, {RateLimitRequestHandler} from 'express-rate-limit';
-import type {Request} from 'express';
+import rateLimit, {Options, RateLimitRequestHandler} from 'express-rate-limit';
 
 interface LimiterOptions {
-  windowMs?: number;        // Time window in milliseconds
-  max?: number;             // Max requests per window per IP
+  windowMs?: number; // Time window in milliseconds, 1 minute by default
+  max?: number; // Max requests per window per key, 300 by default
   message?: object | string;
   /** Who a request counts against; the client IP when not given. */
-  keyGenerator?: (req: Request) => string;
+  keyGenerator?: Options['keyGenerator'];
 }
 
 /**
@@ -15,8 +14,8 @@ interface LimiterOptions {
  */
 export const createRateLimiter = (options?: LimiterOptions): RateLimitRequestHandler => {
   return rateLimit({
-    windowMs: options?.windowMs ?? 1 * 60 * 1000, // default 15 minutes
-    max: options?.max ?? 300,                      // default 100 requests per IP
+    windowMs: options?.windowMs ?? 60 * 1000,
+    max: options?.max ?? 300,
     standardHeaders: true,                          // Send RateLimit-* headers
     legacyHeaders: false,                           // Disable X-RateLimit-* headers
     message: options?.message ?? {

@@ -186,6 +186,15 @@ export class FirebaseAuthService extends BaseService implements IAuthService {
     }
     return user._id.toString();
   }
+  /** The Firebase UID a token belongs to, or null if the token is not valid. */
+  async getVerifiedUid(token: string): Promise<string | null> {
+    try {
+      return (await this.auth.verifyIdToken(token)).uid;
+    } catch {
+      return null;
+    }
+  }
+
   async verifyToken(token: string): Promise<boolean> {
     // Decode and verify the Firebase token
     const decodedToken = await this.auth.verifyIdToken(token);
