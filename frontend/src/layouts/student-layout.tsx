@@ -8,8 +8,11 @@ import {
 } from "@/components/ui/sidebar"
 import { StudentSidebar } from "@/components/student-sidebar/StudentSidebar"
 import { ChatWidget } from "@/components/support-chat"
+import { useCourseStore } from "@/store/course-store"
 
 export default function StudentLayout() {
+  const currentCourse = useCourseStore((state) => state.currentCourse);
+
   return (
     <SidebarProvider>
       <StudentSidebar />
@@ -27,7 +30,11 @@ export default function StudentLayout() {
         </main>
 
         {/* Support Chat Widget */}
-        <ChatWidget />
+        <ChatWidget
+          courseId={currentCourse?.courseId}
+          courseVersionId={currentCourse?.versionId ?? undefined}
+          cohortId={currentCourse?.cohortId ?? undefined}
+        />
       </SidebarInset>
     </SidebarProvider>
   )

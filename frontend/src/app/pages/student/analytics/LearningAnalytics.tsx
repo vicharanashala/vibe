@@ -24,7 +24,7 @@ import { RecommendationCard } from "@/components/dashboard/RecommendationCard";
 export default function LearningAnalytics() {
   const { token } = useAuthStore();
   const enabled = !!token;
-  const [selectedEnrollmentIndex, setSelectedEnrollmentIndex] = useState(0);
+  const [selectedEnrollmentKey, setSelectedEnrollmentKey] = useState("");
 
   // Details has rich per-type + quiz counts; plain enrollments reliably carries
   // lesson totals. We use details as the source and backfill lessons from
@@ -72,13 +72,22 @@ export default function LearningAnalytics() {
   const totalItems = summedTotal > 0 ? summedTotal : (stats?.totalItems ?? 0);
   const activeCourses = courses.filter((c: any) => c.progress < 100).length;
   const enrollmentEntries = ((detailsData as any)?.enrollments || []) as any[];
-  useEffect(() => {
-    if (selectedEnrollmentIndex >= enrollmentEntries.length) {
-      setSelectedEnrollmentIndex(0);
-    }
-  }, [enrollmentEntries.length, selectedEnrollmentIndex]);
+  const getEnrollmentKey = (entry: any) =>
+    `${bufferToHex(entry?.courseId as string)}:${bufferToHex(entry?.courseVersionId as string)}`;
 
-  const selectedEnrollment = enrollmentEntries[selectedEnrollmentIndex] || enrollmentEntries[0];
+  useEffect(() => {
+    const firstKey = enrollmentEntries.length > 0 ? getEnrollmentKey(enrollmentEntries[0]) : "";
+    const selectedStillExists = enrollmentEntries.some(
+      (entry: any) => getEnrollmentKey(entry) === selectedEnrollmentKey,
+    );
+    if (!selectedStillExists) {
+      setSelectedEnrollmentKey(firstKey);
+    }
+  }, [enrollmentEntries, selectedEnrollmentKey]);
+
+  const selectedEnrollment =
+    enrollmentEntries.find((entry: any) => getEnrollmentKey(entry) === selectedEnrollmentKey) ||
+    enrollmentEntries[0];
   const conceptCourseId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseId as string) : "";
   const conceptVersionId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseVersionId as string) : "";
 
@@ -130,16 +139,16 @@ export default function LearningAnalytics() {
                 <p className="text-xs text-muted-foreground">Choose which enrolled course to analyze</p>
               </div>
               <Select
-                value={String(selectedEnrollmentIndex)}
-                onValueChange={(value) => setSelectedEnrollmentIndex(Number(value))}
+                value={getEnrollmentKey(selectedEnrollment)}
+                onValueChange={(value) => setSelectedEnrollmentKey(value)}
               >
                 <SelectTrigger className="w-[260px]" aria-label="Concept analytics course">
                   <SelectValue placeholder="Select a course" />
                 </SelectTrigger>
                 <SelectContent>
-                  {enrollmentEntries.map((entry: any, index: number) => (
-                    <SelectItem key={`${bufferToHex(entry.courseId as string)}-${index}`} value={String(index)}>
-                      {entry.course?.name || `Course ${index + 1}`}
+                  {enrollmentEntries.map((entry: any) => (
+                    <SelectItem key={getEnrollmentKey(entry)} value={getEnrollmentKey(entry)}>
+                      {entry.course?.name || "Course"}
                     </SelectItem>
                   ))}
                 </SelectContent>
