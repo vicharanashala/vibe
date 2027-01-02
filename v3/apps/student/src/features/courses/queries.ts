@@ -265,8 +265,11 @@ export function useFaceReference(courseId: string, versionId: string, itemId?: s
 export function useUpdateFaceReference(courseId: string, versionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { profileImage: string; faceEmbedding: number[] }) =>
-      unwrap(await api.PATCH('/api/users/me/face-reference', { body: input })),
+    mutationFn: async (input: { profileImage: string; faceEmbedding: number[] }) => {
+      const result = await api.PATCH('/api/users/me/face-reference', { body: input });
+      // 409: they already have one, e.g. saved in another tab. Carry on with it.
+      if (result.response.status !== 409) unwrap(result);
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: courseKeys.faceReference(courseId, versionId) }),
   });
 }

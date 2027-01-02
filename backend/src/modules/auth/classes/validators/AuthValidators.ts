@@ -6,6 +6,8 @@ import {
   Matches,
   IsOptional,
   IsArray,
+  ArrayMinSize,
+  ArrayMaxSize,
   IsNumber,
 } from 'class-validator';
 import {JSONSchema} from 'class-validator-jsonschema';
@@ -93,6 +95,8 @@ class SignUpBody {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMinSize(128)
+  @ArrayMaxSize(128)
   @IsNumber({}, {each: true})
   faceEmbedding?: number[];
 }
@@ -163,6 +167,8 @@ class GoogleSignUpBody {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMinSize(128)
+  @ArrayMaxSize(128)
   @IsNumber({}, {each: true})
   faceEmbedding?: number[];
 }

@@ -703,7 +703,8 @@ export default function AuthPage({ role }: AuthPageProps) {
           body: JSON.stringify({ profileImage, faceEmbedding }),
         },
       );
-      if (!response.ok) {
+      // 409: they already have one, e.g. saved in another tab. Carry on with it.
+      if (!response.ok && response.status !== 409) {
         throw new Error(`Failed to save face photo (status ${response.status})`);
       }
 

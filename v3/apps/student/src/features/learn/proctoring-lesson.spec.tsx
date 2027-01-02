@@ -292,19 +292,13 @@ describe('proctoring session', () => {
     expect(await screen.findByRole('alertdialog', { name: 'Face doesn’t match' })).toBeInTheDocument();
   });
 
-  it('drops a half-done photo retake when the student moves to another lesson', async () => {
+  it('sends a student whose face doesn’t match to their instructor, with no way to swap the photo', async () => {
     checks.recognition = 'mismatched';
     twoLessons(['faceRecognition'], ['faceRecognition']);
-    const { router } = renderApp(lessonUrl);
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Add a new reference photo' }));
-    expect(await screen.findByRole('dialog', { name: 'Add a reference photo' })).toBeInTheDocument();
-    checks.recognition = 'matched';
-    await goNext(router);
-    // The dialog hides between lessons anyway, so look once this one is open.
-    expect(await screen.findByText('Next lesson', { selector: 'h1' })).toBeInTheDocument();
-    await screen.findByLabelText('Your camera');
-    expect(screen.queryByRole('dialog', { name: 'Add a reference photo' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+    renderApp(lessonUrl);
+    const notice = await screen.findByRole('alertdialog', { name: 'Face doesn’t match' });
+    expect(notice).toHaveTextContent(/ask your instructor to reset your reference photo/i);
+    expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('turns the camera off when the next lesson has no checks', async () => {

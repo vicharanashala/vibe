@@ -571,8 +571,14 @@ export class EnrollmentController {
         'You do not have permission to reset face reference for this student',
       );
     }
+    // Staff can also be students elsewhere, and a reference covers every course.
+    if (userId === user._id.toString() && user.roles !== 'admin') {
+      throw new ForbiddenError(
+        'Ask another member of the course team to reset your own face reference',
+      );
+    }
 
-    await this.userService.updateFaceReference(userId, null, null);
+    await this.userService.resetFaceReference(userId);
 
     setAuditTrail(req, {
       category: AuditCategory.ENROLLMENT,
