@@ -627,17 +627,15 @@ class QuizService extends BaseService {
       if (!quiz) {
         throw new NotFoundError('Quiz does not exist.');
       }
-      const metrics = await this.userQuizMetricsRepo.get(
+      const found = await this.userQuizMetricsRepo.resetRemainingAttempts(
         userId,
         quizId,
-        undefined,
+        quiz.details.maxAttempts,
         session,
       );
-      if (!metrics) {
+      if (!found) {
         throw new NotFoundError('User metrics not found.');
       }
-      metrics.remainingAttempts = quiz.details.maxAttempts;
-      await this.userQuizMetricsRepo.update(userId, metrics, session);
     });
   }
 

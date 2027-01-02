@@ -167,6 +167,8 @@ interface IUserQuizMetrics {
   latestAttemptId?: string | ObjectId;
   latestSubmissionResultId?: string | ObjectId;
   remainingAttempts: number;
+  /** How many of `attempts` were made before the last reset. */
+  attemptsBeforeReset?: number;
   skipCount: number;
   attempts: IAttemptDetails[];
   cohortId?: ID;

@@ -541,6 +541,7 @@ class ProgressRepository {
           update: {
             $set: {
               attempts: [],
+              attemptsBeforeReset: 0,
               latestAttemptId: null,
               latestSubmissionResultId: null,
               latestAttemptStatus: null,
