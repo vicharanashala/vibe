@@ -541,6 +541,8 @@ function QuizReview({
             const f = feedbackFor(q.id);
             const ok = f?.status === 'CORRECT';
             const partial = f?.status === 'PARTIAL';
+            // A written answer: an instructor marks it, and nobody does in practice.
+            const unmarked = f?.status === 'PENDING';
             return (
               <li key={q.id} className={enterClass} style={stagger(i)}>
                 <Card size="sm" className="px-4">
@@ -553,10 +555,10 @@ function QuizReview({
                       variant="outline"
                       className={cn(
                         'shrink-0 border-transparent',
-                        ok ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : partial ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300',
+                        ok ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : unmarked ? 'bg-muted text-muted-foreground' : partial ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300',
                       )}
                     >
-                      {ok ? 'Correct' : partial ? 'Partly correct' : 'Incorrect'}
+                      {ok ? 'Correct' : unmarked ? (practice ? 'Not graded' : 'Awaiting review') : partial ? 'Partly correct' : 'Incorrect'}
                     </Badge>
                   )}
                 </div>
@@ -576,6 +578,16 @@ function QuizReview({
             </Button>
             <Button size="lg" onClick={onRetry} autoFocus>
               <RotateCcwIcon /> Practise again
+            </Button>
+          </div>
+        </div>
+      ) : pending ? (
+        // Waiting for an instructor: neither passed nor something to retry.
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-amber-500/20 bg-amber-50/90 backdrop-blur-md dark:bg-amber-950/60">
+          <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
+            <span className="text-sm text-amber-800 dark:text-amber-300">Your instructor will review your answers.</span>
+            <Button size="lg" onClick={onExit} autoFocus>
+              Back to course
             </Button>
           </div>
         </div>

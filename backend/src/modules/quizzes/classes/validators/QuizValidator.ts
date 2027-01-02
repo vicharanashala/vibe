@@ -50,15 +50,15 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
   })
   questionId: string | ObjectId;
 
-  @IsEnum(['CORRECT', 'INCORRECT', 'PARTIAL'])
+  @IsEnum(['CORRECT', 'INCORRECT', 'PARTIAL', 'PENDING'])
   @IsNotEmpty()
   @JSONSchema({
     description: 'Status of the answer',
     type: 'string',
-    enum: ['CORRECT', 'INCORRECT', 'PARTIAL'],
+    enum: ['CORRECT', 'INCORRECT', 'PARTIAL', 'PENDING'],
     example: 'CORRECT',
   })
-  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
 
   @IsNumber()
   @IsNotEmpty()
@@ -610,6 +610,17 @@ export class GetQuizSubmissionsQuery {
   gradeStatus?: string;
 
   @IsOptional()
+  @IsIn(['true', 'false'])
+  @JSONSchema({
+    description:
+      'If "true", only submissions with descriptive answers awaiting instructor review',
+    type: 'string',
+    enum: ['true', 'false'],
+    example: 'true',
+  })
+  pendingReview?: 'true' | 'false';
+
+  @IsOptional()
   @IsString()
   @JSONSchema({
     description: 'Search term (name, email, etc.)',
@@ -1137,6 +1148,16 @@ class GradingResult implements IGradingResult {
   gradingStatus: 'PENDING' | 'PASSED' | 'FAILED' | any;
   gradedAt?: Date;
   gradedBy?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      'True while descriptive answers in the submission await an instructor review',
+    type: 'boolean',
+    example: false,
+  })
+  pendingReview?: boolean;
 }
 
 class QuizSubmissionResponse {

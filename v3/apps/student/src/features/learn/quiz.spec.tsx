@@ -219,6 +219,49 @@ describe('green-track quiz', () => {
   });
 });
 
+/** What the backend returns when the first question is a written answer, or (`only`) every question is. */
+function withWrittenAnswer(only: boolean) {
+  const { overallFeedback, ...rest } = fixtures.quizSubmit;
+  const unmarked = { status: 'PENDING', score: 0, answerFeedback: 'Recorded.' };
+  return {
+    ...rest,
+    ...(only ? { totalScore: 0, totalMaxScore: 0, gradingStatus: 'PENDING' } : {}),
+    overallFeedback: overallFeedback.map((f, i) => (only || i === 0 ? { ...f, ...unmarked } : f)),
+  };
+}
+
+describe('written answers waiting for an instructor', () => {
+  async function submitQuiz(result: object) {
+    const post = api.POST.getMockImplementation()!;
+    api.POST.mockImplementation(async (p: string, ...rest: unknown[]) => (p === SUBMIT ? ok(result) : post(p, ...rest)));
+    const user = userEvent.setup();
+    renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+  }
+
+  it('marks a written answer as awaiting review, not incorrect', async () => {
+    await submitQuiz(withWrittenAnswer(false));
+    expect(await screen.findByRole('heading', { name: 'Quiz passed' })).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Your answers' })).getAllByText('Awaiting review')).toHaveLength(1);
+  });
+
+  it('does not ask the student to retry a quiz that is waiting for review', async () => {
+    await submitQuiz(withWrittenAnswer(true));
+    expect(await screen.findByRole('heading', { name: 'Submitted for review' })).toBeInTheDocument();
+    expect(screen.queryByText('Incorrect')).not.toBeInTheDocument();
+    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retry quiz/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to course' })).toBeInTheDocument();
+  });
+});
+
 describe('practice quiz in study mode', () => {
   const blueUrl = url.replace('track=green', 'track=blue');
   const PRACTICE = '/api/quizzes/{quizId}/practice';
@@ -333,6 +376,20 @@ describe('practice quiz in study mode', () => {
     expect(within(answers).queryByText(/Correct|Incorrect/)).not.toBeInTheDocument();
     expect(within(answers).queryByText(fixtures.quizSubmit.overallFeedback[0].answerFeedback)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Practise again/ })).toBeInTheDocument();
+  });
+
+  it('says written answers are not graded in practice', async () => {
+    const post = api.POST.getMockImplementation()!;
+    // The backend leaves the status out when there was nothing it could grade.
+    api.POST.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === PRACTICE_SUBMIT ? ok({ ...withWrittenAnswer(true), gradingStatus: undefined }) : post(p, ...rest),
+    );
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    await practise(user);
+    expect(await screen.findByRole('heading', { name: 'Practice submitted' })).toBeInTheDocument();
+    expect(screen.getAllByText('Not graded').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Incorrect|review/)).not.toBeInTheDocument();
   });
 
   it('after practice refreshes study progress only, never strict progress, the current lesson or strict quiz state', async () => {

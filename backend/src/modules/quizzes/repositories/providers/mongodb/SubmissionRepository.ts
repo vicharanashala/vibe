@@ -182,7 +182,14 @@ class SubmissionRepository {
   ): Promise<PaginatedSubmissions> {
     await this.init();
 
-    const {search, gradeStatus, sort = 'DATE_DESC', currentPage, limit} = query;
+    const {
+      search,
+      gradeStatus,
+      pendingReview,
+      sort = 'DATE_DESC',
+      currentPage,
+      limit,
+    } = query;
     const quizIdStr = quizId.toString();
     const quizIdObj = ObjectId.isValid(quizIdStr)
       ? new ObjectId(quizIdStr)
@@ -193,6 +200,10 @@ class SubmissionRepository {
 
     if (gradeStatus && gradeStatus !== 'All') {
       matchStage['gradingResult.gradingStatus'] = gradeStatus;
+    }
+
+    if (pendingReview === 'true') {
+      matchStage['gradingResult.pendingReview'] = true;
     }
 
     const sortStage: Record<string, 1 | -1> = (() => {

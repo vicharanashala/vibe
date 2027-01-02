@@ -124,7 +124,8 @@ interface IQuestionDetails {
 
 interface IQuestionAnswerFeedback {
   questionId: string | ObjectId;
-  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+  /** PENDING: the answer awaits an instructor's review (descriptive answers). */
+  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
   score: number;
   answerFeedback?: string; // Optional feedback for the answer
 }
@@ -179,6 +180,8 @@ export interface IGradingResult {
   gradingStatus: 'PENDING' | 'PASSED' | 'FAILED' | any;
   gradedAt?: Date;
   gradedBy?: string;
+  /** True while descriptive answers in the submission await an instructor's review. */
+  pendingReview?: boolean;
 }
 
 /**

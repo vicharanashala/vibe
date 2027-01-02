@@ -698,7 +698,11 @@ class AttemptService extends BaseService {
     await this.submissionRepository.update(submissionId, { gradingResult });
 
     const isPassed = gradingResult.gradingStatus === "PASSED"
-    if (!isSkipped && (!isItemCompleted || isPassed)) {
+    // A PENDING result waits for an instructor's review (see
+    // QuizService.regradeSubmission): the learner is neither moved on nor
+    // sent back to the previous video.
+    const isPendingReview = gradingResult.gradingStatus === 'PENDING';
+    if (!isSkipped && !isPendingReview && (!isItemCompleted || isPassed)) {
       // Resolve the quiz's actual moduleId/sectionId rather than trusting
       // progress.currentModule/currentSection, which can be stale if the
       // student's cursor has drifted ahead via optimistic UI. Without this,
@@ -1005,6 +1009,36 @@ class AttemptService extends BaseService {
   });
 }
 
+  /**
+   * Every answer must refer to a question that belongs to this attempt, and
+   * each question may be answered at most once. Unanswered questions are
+   * allowed here (save can be partial); completeness is checked at grading.
+   */
+  private _assertAnswersMatchAttempt(
+    attempt: Pick<IAttempt, 'questionDetails'>,
+    answers: IQuestionAnswer[],
+  ): void {
+    if (!Array.isArray(answers)) {
+      throw new BadRequestError('Answers must be an array');
+    }
+    const attemptQuestionIds = new Set(
+      (attempt.questionDetails ?? []).map(qd => qd.questionId.toString()),
+    );
+    const seen = new Set<string>();
+    for (const answer of answers) {
+      const questionId = answer?.questionId?.toString();
+      if (!questionId || !attemptQuestionIds.has(questionId)) {
+        throw new BadRequestError(
+          'Each answer must belong to a question in this attempt',
+        );
+      }
+      if (seen.has(questionId)) {
+        throw new BadRequestError('Each question can be answered only once');
+      }
+      seen.add(questionId);
+    }
+  }
+
   async save(
     userId: string | ObjectId,
     quizId: string,
@@ -1054,6 +1088,10 @@ class AttemptService extends BaseService {
           throw new BadRequestError(
             'Attempt does not belong to the user or quiz',
           );
+        }
+
+        if (!isSkipped) {
+          this._assertAnswersMatchAttempt(attempt, answers);
         }
 
         // Update attempt

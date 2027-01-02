@@ -32,7 +32,7 @@ interface UserQuizMetricsResponse {
 
 interface IQuestionAnswerFeedback {
   questionId: string;
-  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
   score: number;
   answerFeedback?: string;
 }
@@ -301,7 +301,7 @@ export function QuizSubmissionDisplay({ userId, quizId, itemName, cohortId }: Qu
                               <span className="text-sm font-medium">Question {index + 1}</span>
                               <div className="flex items-center gap-2">
                                 <Badge
-                                  variant={feedback.status === 'CORRECT' ? 'default' : feedback.status === 'PARTIAL' ? 'secondary' : 'destructive'}
+                                  variant={feedback.status === 'CORRECT' ? 'default' : feedback.status === 'PARTIAL' || feedback.status === 'PENDING' ? 'secondary' : 'destructive'}
                                   className="text-xs"
                                 >
                                   {feedback.status}

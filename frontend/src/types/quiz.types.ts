@@ -160,7 +160,7 @@ export type SaveQuestion = {
 
 export interface IQuestionAnswerFeedback {
   questionId: string;
-  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
+  status: 'CORRECT' | 'INCORRECT' | 'PARTIAL' | 'PENDING';
   score: number;
   answerFeedback?: string;
 }
