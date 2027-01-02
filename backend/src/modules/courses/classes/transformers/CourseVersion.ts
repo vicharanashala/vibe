@@ -6,7 +6,13 @@ import {
   StringArrayToObjectIdArray,
   StringToObjectId,
 } from '#root/shared/constants/transformerConstants.js';
-import {courseVersionStatus, ICohort, ICourseVersion, ID} from '#root/shared/interfaces/models.js';
+import {
+  CourseMode,
+  courseVersionStatus,
+  ICohort,
+  ICourseVersion,
+  ID,
+} from '#root/shared/interfaces/models.js';
 import {Module} from './Module.js';
 import { ObjectId } from 'mongodb';
 
@@ -35,6 +41,11 @@ class CourseVersion implements ICourseVersion {
   @Expose()
   @Transform(({ value }) => value ?? 'active', {toClassOnly: true})
   versionStatus: courseVersionStatus;
+
+  // Missing/null reads as 'both' (no migration) — see resolveStudyMode.
+  @Expose()
+  @Transform(({value}) => value ?? 'both')
+  courseMode?: CourseMode;
 
   @Expose()
   @Type(() => Module)

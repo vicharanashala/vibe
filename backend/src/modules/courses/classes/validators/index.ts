@@ -7,3 +7,4 @@ export * from './CourseTransferValidators.js';
 export * from './StudyModeValidators.js';
 export * from './StrictModeValidators.js';
 export * from './ContentLockValidators.js';
+export * from './AvailabilityValidators.js';

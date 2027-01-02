@@ -11,6 +11,7 @@
   EnrollmentRepo: Symbol.for('EnrollmentRepo'),
   ItemRepo: Symbol.for('ItemRepo'),
   StudyViewRepo: Symbol.for('StudyViewRepo'),
+  StudyQuizResultRepo: Symbol.for('StudyQuizResultRepo'),
 };
 
 export {TYPES as USERS_TYPES};

@@ -265,7 +265,7 @@ describe('marking written answers', () => {
 
     expect(await sheet.findByText(/A key maps\s+to a bucket\./)).toBeVisible();
     expect(sheet.getByText('Model answer for Explain hashing')).toBeVisible();
-    expect(sheet.getByText('Waiting for review')).toBeVisible();
+    expect(sheet.getByText('Awaiting review')).toBeVisible();
     expect(sheet.queryByText('Incorrect')).not.toBeInTheDocument();
     // The "will be reviewed" note isn't offered back as feedback.
     expect(sheet.getByLabelText(/Feedback/)).toHaveValue('');

@@ -43,6 +43,11 @@ import {subject} from '@casl/ability';
 import {StudyModeBody} from '../classes/validators/StudyModeValidators.js';
 import {StrictModeBody} from '../classes/validators/StrictModeValidators.js';
 import {ContentLockBody} from '../classes/validators/ContentLockValidators.js';
+import {
+  AvailabilityBody,
+  ItemAvailabilityResponse,
+  NoModeAvailableErrorResponse,
+} from '../classes/validators/AvailabilityValidators.js';
 import { AuditTrailsHandler } from '#root/shared/middleware/auditTrails.js';
 import { setAuditTrail } from '#root/utils/setAuditTrail.js';
 import { AuditAction, AuditCategory, OutComeStatus } from '#root/modules/auditTrails/interfaces/IAuditTrails.js';
@@ -278,6 +283,83 @@ Accessible to:
     });
 
     return {version: instanceToPlain(updatedVersion)};
+  }
+
+  @OpenAPI({
+    summary:
+      "Set this section's availability (study mode, strict mode or both)",
+    description: `Sets the section's study-mode and strict-mode settings at once from one value: inherit (clears both, follow the module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>
+Accessible to:
+- Instructors or managers of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put(
+    '/versions/:versionId/modules/:moduleId/sections/:sectionId/availability',
+  )
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(SectionDataResponse, {
+    description: 'Section availability updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(SectionNotFoundErrorResponse, {
+    description: 'Section not found',
+    statusCode: 404,
+  })
+  @ResponseSchema(NoModeAvailableErrorResponse, {
+    description:
+      'NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode',
+    statusCode: 409,
+  })
+  async updateAvailability(
+    @Params() params: VersionModuleSectionParams,
+    @Body() body: AvailabilityBody,
+    @Ability(getCourseVersionAbility) {ability, user},
+    @Req() req: Request,
+  ) {
+    const {versionId, moduleId, sectionId} = params;
+
+    const versionResource = subject('CourseVersion', {versionId});
+    if (!ability.can(CourseVersionActions.Modify, versionResource)) {
+      throw new ForbiddenError(
+        'You do not have permission to modify this course version',
+      );
+    }
+
+    const result = await this.sectionService.updateSectionAvailability(
+      versionId,
+      moduleId,
+      sectionId,
+      body.mode,
+    );
+
+    setAuditTrail(req, {
+      category: AuditCategory.SECTION,
+      action: AuditAction.SECTION_UPDATE_AVAILABILITY,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        moduleId: ObjectId.createFromHexString(moduleId),
+        sectionId: ObjectId.createFromHexString(sectionId),
+      },
+      changes: {
+        before: result.before,
+        after: {mode: body.mode, ...result.after},
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+
+    return {version: instanceToPlain(result.version)};
   }
 
   @OpenAPI({

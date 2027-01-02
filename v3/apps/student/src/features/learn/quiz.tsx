@@ -1,5 +1,5 @@
 import { contentLockRefusal, type LockedLevel } from '@/features/content-lock/content-lock';
-import { ArrowDownIcon, ArrowUpIcon, CheckCircle2Icon, CircleAlertIcon, ClockIcon, KeyboardIcon, LightbulbIcon, ListChecksIcon, RotateCcwIcon, TargetIcon, XCircleIcon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, BookOpenIcon, CheckCircle2Icon, CircleAlertIcon, ClockIcon, KeyboardIcon, LightbulbIcon, ListChecksIcon, RotateCcwIcon, TargetIcon, TrophyIcon, XCircleIcon } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
@@ -28,8 +28,13 @@ import {
 import { enterClass, popIn, stagger } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
-import { createAttempt, submitAttempt, toAnswers, type QuizDetails, type QuizQuestion, type QuizResult } from './quiz-api';
-import type { LessonItem, LessonRef } from './queries';
+import { createAttempt, createPractice, submitAttempt, submitPractice, toAnswers, type QuizDetails, type QuizQuestion, type QuizResult } from './quiz-api';
+import { practiceScore, type LessonItem, type LessonRef, type StudyQuizResult } from './queries';
+
+/** `strict` counts (attempts, progress, certificate); `practice` is study mode's, which never counts. */
+export type QuizMode = 'strict' | 'practice';
+
+export const PRACTICE_NOTE = 'Practice doesn’t use your attempts and doesn’t count towards your strict progress or certificate.';
 
 type Stage =
   | { kind: 'intro' }
@@ -55,23 +60,35 @@ function minutes(hms?: string) {
 }
 
 /**
- * Green-track quiz, Uxcel style: intro card → one question per screen with
- * number-key shortcuts and Enter to continue → graded review.
- * `ensureWatchItem` opens the item's watch-time record (green progress) so the
- * backend can advance progress when the attempt passes.
+ * A quiz, Uxcel style: intro card → one question per screen with number-key
+ * shortcuts and Enter to continue → graded review.
+ *
+ * - `mode: 'strict'` (green track): `ensureWatchItem` opens the item's
+ *   watch-time record so the backend can advance progress when the attempt passes.
+ * - `mode: 'practice'` (study mode): a practice attempt on any device, with no
+ *   proctoring, attempts or progress; the review shows what the quiz's own
+ *   settings allow and offers to practise again. `onPracticed` runs after each
+ *   graded practice.
  */
 export function QuizRunner({
+  mode = 'strict',
   lessonRef,
   item,
   ensureWatchItem,
+  practiceResult,
+  onPracticed,
   onLocked,
   onPassed,
   onExit,
   onAnsweringChange,
 }: {
+  mode?: QuizMode;
   lessonRef: LessonRef;
   item: LessonItem;
-  ensureWatchItem: () => Promise<string | undefined>;
+  ensureWatchItem?: () => Promise<string | undefined>;
+  /** Practice mode: the student's practice results for this quiz, if any. */
+  practiceResult?: StudyQuizResult;
+  onPracticed?: () => void;
   /** Starting was refused because the instructor locked this quiz. */
   onLocked?: (source: LockedLevel) => void;
   onPassed: () => void;
@@ -90,7 +107,12 @@ export function QuizRunner({
     setError(null);
     setStage({ kind: 'starting' });
     try {
-      watchItemId.current = await ensureWatchItem();
+      if (mode === 'practice') {
+        const practice = await createPractice(lessonRef.itemId, lessonRef);
+        if (practice.questions.length === 0) return setStage({ kind: 'blocked', message: 'This quiz has no questions yet.' });
+        return setStage({ kind: 'answering', attemptId: practice.practiceId, questions: practice.questions });
+      }
+      watchItemId.current = await ensureWatchItem?.();
       const attempt = await createAttempt(lessonRef.itemId);
       if ('noAttemptsLeft' in attempt) return setStage({ kind: 'blocked', message: attempt.noAttemptsLeft });
       if (attempt.questions.length === 0) return setStage({ kind: 'blocked', message: 'This quiz has no questions yet.' });
@@ -110,8 +132,12 @@ export function QuizRunner({
     setError(null);
     setStage({ kind: 'submitting', attemptId: stage.attemptId, questions: stage.questions });
     try {
-      const result = await submitAttempt(lessonRef.itemId, stage.attemptId, answers, { ...lessonRef, watchItemId: watchItemId.current });
+      const result =
+        mode === 'practice'
+          ? await submitPractice(lessonRef.itemId, stage.attemptId, answers)
+          : await submitAttempt(lessonRef.itemId, stage.attemptId, answers, { ...lessonRef, watchItemId: watchItemId.current });
       setStage({ kind: 'result', questions: stage.questions, result });
+      if (mode === 'practice') onPracticed?.();
     } catch (e) {
       setError((e as Error).message);
       setStage({ kind: 'answering', attemptId: stage.attemptId, questions: stage.questions });
@@ -119,7 +145,9 @@ export function QuizRunner({
   }
 
   if (stage.kind === 'intro' || stage.kind === 'starting') {
-    return <QuizIntro item={item} details={details} starting={stage.kind === 'starting'} error={error} onStart={start} />;
+    return (
+      <QuizIntro mode={mode} item={item} details={details} practiceResult={practiceResult} starting={stage.kind === 'starting'} error={error} onStart={start} />
+    );
   }
   if (stage.kind === 'blocked') {
     return (
@@ -134,7 +162,7 @@ export function QuizRunner({
     );
   }
   if (stage.kind === 'result') {
-    return <QuizReview details={details} questions={stage.questions} result={stage.result} onRetry={start} onContinue={onPassed} onExit={onExit} />;
+    return <QuizReview mode={mode} details={details} questions={stage.questions} result={stage.result} onRetry={start} onContinue={onPassed} onExit={onExit} />;
   }
 
   const { questions } = stage;
@@ -152,6 +180,11 @@ export function QuizRunner({
       aria-label={item.name}
     >
       <QuizProgress questions={questions} />
+      {mode === 'practice' && (
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300">
+          <BookOpenIcon className="size-3.5" aria-hidden /> Practice · doesn’t count
+        </p>
+      )}
       {questions.map((q, i) => (
         <QuestionnaireItem
           key={q.id}
@@ -355,19 +388,41 @@ function OrderList({ options }: { options: QuizQuestion['options'] }) {
   );
 }
 
-function QuizIntro({ item, details, starting, error, onStart }: { item: LessonItem; details: QuizDetails; starting: boolean; error: string | null; onStart: () => void }) {
+function QuizIntro({
+  mode,
+  item,
+  details,
+  practiceResult,
+  starting,
+  error,
+  onStart,
+}: {
+  mode: QuizMode;
+  item: LessonItem;
+  details: QuizDetails;
+  practiceResult?: StudyQuizResult;
+  starting: boolean;
+  error: string | null;
+  onStart: () => void;
+}) {
+  const practice = mode === 'practice';
   const mins = minutes(details.approximateTimeToComplete);
+  const best = practice ? practiceScore(practiceResult) : undefined;
   const meta = [
     details.questionVisibility ? { icon: ListChecksIcon, text: `${details.questionVisibility} questions` } : null,
     mins ? { icon: ClockIcon, text: `About ${mins} min` } : null,
     { icon: TargetIcon, text: `Pass mark ${Math.round((details.passThreshold ?? 0) * 100)}%` },
-    { icon: RotateCcwIcon, text: details.maxAttempts === -1 ? 'Unlimited attempts' : `${details.maxAttempts} attempt${details.maxAttempts === 1 ? '' : 's'}` },
+    // Practice never uses strict attempts, so strict attempts are only shown in strict mode.
+    practice
+      ? { icon: RotateCcwIcon, text: 'Practise as often as you like' }
+      : { icon: RotateCcwIcon, text: details.maxAttempts === -1 ? 'Unlimited attempts' : `${details.maxAttempts} attempt${details.maxAttempts === 1 ? '' : 's'}` },
+    best ? { icon: TrophyIcon, text: `Practice best ${best}` } : null,
   ].filter(Boolean) as { icon: typeof ClockIcon; text: string }[];
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-10">
       <Card className="px-6 sm:px-8 sm:py-8">
-        <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Quiz</p>
+        <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{practice ? 'Practice quiz' : 'Quiz'}</p>
         <h1 className="mt-1 font-aleo text-3xl tracking-tight">{item.name}</h1>
         {item.description && item.description !== item.name && <p className="mt-2 text-muted-foreground">{item.description}</p>}
         <ul className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -377,7 +432,13 @@ function QuizIntro({ item, details, starting, error, onStart }: { item: LessonIt
             </li>
           ))}
         </ul>
-        <Alert className="mt-6 bg-muted/50">
+        {practice && (
+          <Alert className="mt-6 border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-200">
+            <BookOpenIcon aria-hidden />
+            <AlertDescription className="text-inherit">{PRACTICE_NOTE}</AlertDescription>
+          </Alert>
+        )}
+        <Alert className={cn(practice ? 'mt-3' : 'mt-6', 'bg-muted/50')}>
           <KeyboardIcon aria-hidden />
           <AlertDescription>
             <span>
@@ -393,7 +454,7 @@ function QuizIntro({ item, details, starting, error, onStart }: { item: LessonIt
         )}
         <Button size="lg" className="mt-6 w-full sm:w-auto" onClick={onStart} disabled={starting}>
           {starting && <Spinner />}
-          Start quiz
+          {practice ? 'Start practice' : 'Start quiz'}
         </Button>
       </Card>
     </div>
@@ -401,6 +462,7 @@ function QuizIntro({ item, details, starting, error, onStart }: { item: LessonIt
 }
 
 function QuizReview({
+  mode,
   details,
   questions,
   result,
@@ -408,6 +470,7 @@ function QuizReview({
   onContinue,
   onExit,
 }: {
+  mode: QuizMode;
   details: QuizDetails;
   questions: QuizQuestion[];
   result: QuizResult;
@@ -415,8 +478,11 @@ function QuizReview({
   onContinue: () => void;
   onExit: () => void;
 }) {
+  const practice = mode === 'practice';
   const passed = result.gradingStatus === 'PASSED';
   const pending = result.gradingStatus === 'PENDING';
+  // A quiz that hides the score doesn't say whether it was passed either.
+  const ungraded = practice && result.gradingStatus == null;
   const pct = result.totalMaxScore ? Math.round(((result.totalScore ?? 0) / result.totalMaxScore) * 100) : null;
   const feedbackFor = (id: string) => result.overallFeedback.find((f) => f.questionId === id);
   const showDetails = details.showCorrectAnswersAfterSubmission || details.showExplanationAfterSubmission;
@@ -425,7 +491,11 @@ function QuizReview({
     <>
       <div className="mx-auto w-full max-w-2xl px-4 pt-10 pb-32">
         <div className="text-center">
-          {passed ? (
+          {ungraded ? (
+            <motion.span className="mx-auto inline-flex" variants={popIn} initial="hidden" animate="shown">
+              <CheckCircle2Icon className="size-12 text-sky-600" aria-hidden />
+            </motion.span>
+          ) : passed ? (
             // A gentle success pop, with one soft ring, when the quiz is passed.
             <motion.span className="relative mx-auto inline-flex" variants={popIn} initial="hidden" animate="shown">
               <CheckCircle2Icon className="size-12 text-emerald-600" aria-hidden />
@@ -442,7 +512,22 @@ function QuizReview({
               <XCircleIcon className={cn('size-12', pending ? 'text-amber-500' : 'text-red-500')} aria-hidden />
             </motion.span>
           )}
-          <h1 className="mt-3 font-aleo text-3xl tracking-tight">{passed ? 'Quiz passed' : pending ? 'Submitted for review' : 'Not passed yet'}</h1>
+          <h1 className="mt-3 font-aleo text-3xl tracking-tight">
+            {practice
+              ? ungraded
+                ? 'Practice submitted'
+                : passed
+                  ? 'Practice passed'
+                  : pending
+                    ? 'Submitted for review'
+                    : 'Practice not passed yet'
+              : passed
+                ? 'Quiz passed'
+                : pending
+                  ? 'Submitted for review'
+                  : 'Not passed yet'}
+          </h1>
+          {practice && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300">{PRACTICE_NOTE}</p>}
           {details.showScoreAfterSubmission !== false && pct !== null && (
             <p className="mt-2 text-muted-foreground">
               You scored <span className="font-semibold text-foreground">{pct}%</span> ({result.totalScore} of {result.totalMaxScore} points) · pass mark{' '}
@@ -456,6 +541,8 @@ function QuizReview({
             const f = feedbackFor(q.id);
             const ok = f?.status === 'CORRECT';
             const partial = f?.status === 'PARTIAL';
+            // A written answer: an instructor marks it, and nobody does in practice.
+            const unmarked = f?.status === 'PENDING';
             return (
               <li key={q.id} className={enterClass} style={stagger(i)}>
                 <Card size="sm" className="px-4">
@@ -468,10 +555,10 @@ function QuizReview({
                       variant="outline"
                       className={cn(
                         'shrink-0 border-transparent',
-                        ok ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : partial ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300',
+                        ok ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : unmarked ? 'bg-muted text-muted-foreground' : partial ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300',
                       )}
                     >
-                      {ok ? 'Correct' : partial ? 'Partly correct' : 'Incorrect'}
+                      {ok ? 'Correct' : unmarked ? (practice ? 'Not graded' : 'Awaiting review') : partial ? 'Partly correct' : 'Incorrect'}
                     </Badge>
                   )}
                 </div>
@@ -483,28 +570,51 @@ function QuizReview({
         </ol>
       </div>
 
-      <div className={cn('fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md', passed ? 'border-emerald-600/20 bg-emerald-50/90 dark:bg-emerald-950/60' : 'border-red-600/20 bg-red-50/90 dark:bg-red-950/50')}>
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
-          <span className={cn('inline-flex items-center gap-2 rounded-full border-2 px-3 py-1 text-sm font-semibold', passed ? 'border-emerald-600 text-emerald-700 dark:text-emerald-300' : 'border-red-500 text-red-700 dark:text-red-300')}>
-            {passed ? <CheckCircle2Icon className="size-4" aria-hidden /> : <XCircleIcon className="size-4" aria-hidden />}
-            {passed ? 'Passed!' : 'Try again'}
-          </span>
-          {passed ? (
-            <Button size="lg" onClick={onContinue} autoFocus>
-              Continue
+      {practice ? (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-sky-500/20 bg-sky-50/90 backdrop-blur-md dark:bg-sky-950/60">
+          <div className="mx-auto flex max-w-2xl items-center justify-end gap-2 px-4 py-3">
+            <Button size="lg" variant="ghost" onClick={onExit}>
+              Back to course
             </Button>
-          ) : (
-            <div className="flex gap-2">
-              <Button size="lg" variant="ghost" onClick={onExit}>
-                Back to course
-              </Button>
-              <Button size="lg" onClick={onRetry} autoFocus>
-                <RotateCcwIcon /> Retry quiz
-              </Button>
-            </div>
-          )}
+            <Button size="lg" onClick={onRetry} autoFocus>
+              <RotateCcwIcon /> Practise again
+            </Button>
+          </div>
         </div>
-      </div>
+      ) : pending ? (
+        // Waiting for an instructor: neither passed nor something to retry.
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-amber-500/20 bg-amber-50/90 backdrop-blur-md dark:bg-amber-950/60">
+          <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
+            <span className="text-sm text-amber-800 dark:text-amber-300">Your instructor will review your answers.</span>
+            <Button size="lg" onClick={onExit} autoFocus>
+              Back to course
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className={cn('fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md', passed ? 'border-emerald-600/20 bg-emerald-50/90 dark:bg-emerald-950/60' : 'border-red-600/20 bg-red-50/90 dark:bg-red-950/50')}>
+          <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
+            <span className={cn('inline-flex items-center gap-2 rounded-full border-2 px-3 py-1 text-sm font-semibold', passed ? 'border-emerald-600 text-emerald-700 dark:text-emerald-300' : 'border-red-500 text-red-700 dark:text-red-300')}>
+              {passed ? <CheckCircle2Icon className="size-4" aria-hidden /> : <XCircleIcon className="size-4" aria-hidden />}
+              {passed ? 'Passed!' : 'Try again'}
+            </span>
+            {passed ? (
+              <Button size="lg" onClick={onContinue} autoFocus>
+                Continue
+              </Button>
+            ) : (
+              <div className="flex gap-2">
+                <Button size="lg" variant="ghost" onClick={onExit}>
+                  Back to course
+                </Button>
+                <Button size="lg" onClick={onRetry} autoFocus>
+                  <RotateCcwIcon /> Retry quiz
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -4,6 +4,7 @@ import {
   createRoute,
   createRouter,
   Link,
+  Navigate,
   Outlet,
   redirect,
 } from '@tanstack/react-router';
@@ -26,8 +27,10 @@ import { CoursePage } from '@/features/courses/course-page';
 import { CoursesPage } from '@/features/courses/courses-page';
 import { ExplorePage } from '@/features/explore/explore-page';
 import { HomePage } from '@/features/home/home-page';
-import { LessonPage } from '@/features/learn/lesson-page';
-import { parseTrack, readTrack } from '@/features/learn/tracks';
+import { LessonPage, ProctoringSession } from '@/features/learn/lesson-page';
+import { forcedTrack, parseTrack, readTrack } from '@/features/learn/tracks';
+import { useCourseVersion } from '@/features/courses/queries';
+import { courseModeOf } from '@/features/study-mode/study-mode';
 import { LandingPage } from '@/features/landing/landing-page';
 import { OnboardingPage } from '@/features/onboarding/onboarding-page';
 import { needsOnboarding } from '@/features/onboarding/onboarding-state';
@@ -127,8 +130,25 @@ const learnRoute = createRoute({
   beforeLoad: ({ location }) => requireOnboardedUser(location),
   component: function LearnRoute() {
     const params = learnRoute.useParams();
-    const { track } = learnRoute.useSearch();
-    return <LessonPage key={`${params.itemId}:${track}`} {...params} track={track ?? readTrack(params.versionId)} />;
+    const search = learnRoute.useSearch();
+    // A strict-only or study-only course opens in its one mode, whatever the
+    // link or the saved choice says; wait for it so the other mode never starts.
+    const version = useCourseVersion(params.versionId);
+    const forced = version.isSuccess ? forcedTrack(courseModeOf(version.data)) : undefined;
+    if (version.isPending) return null;
+    if (forced && search.track && search.track !== forced)
+      return <Navigate to="/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId" params={params} search={{ track: forced }} replace />;
+    const track = forced ?? search.track ?? readTrack(params.versionId);
+    // The lesson remounts for each item; the session around it doesn't.
+    return (
+      <ProctoringSession
+        key={`${params.courseId}:${params.versionId}:${track}`}
+        courseId={params.courseId}
+        versionId={params.versionId}
+      >
+        <LessonPage key={`${params.itemId}:${track}`} {...params} track={track} />
+      </ProctoringSession>
+    );
   },
 });
 

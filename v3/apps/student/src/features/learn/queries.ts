@@ -3,7 +3,7 @@ import { unwrap } from '@vibe/api';
 
 import { courseKeys } from '@/features/courses/queries';
 import { api } from '@/lib/api';
-import type { ResolvedStudyMode } from '@/features/study-mode/study-mode';
+import type { ResolvedStrictMode, ResolvedStudyMode } from '@/features/study-mode/study-mode';
 
 export interface DetectorSetting {
   detectorName: string;
@@ -19,8 +19,10 @@ export interface LessonItem {
   isAlreadyWatched?: boolean;
   /** Resolved server-side: item > module > course setting. */
   proctoringDetectors?: DetectorSetting[];
-  /** Whether study mode is allowed for this item, resolved server-side (item > section > module). */
+  /** Whether study mode is allowed for this item, resolved server-side (course mode, then item > section > module). */
   studyMode?: ResolvedStudyMode;
+  /** Whether the item is in strict mode, resolved the same way. */
+  strictMode?: ResolvedStrictMode;
   details: {
     // VIDEO
     URL?: string;
@@ -191,17 +193,58 @@ export function youtubeId(url?: string): string | null {
   return m?.[1] ?? null;
 }
 
-/** A student's study progress (spec backend/study-progress): covered ÷ study-allowed videos and articles. */
+/**
+ * Practice results for one quiz (study mode only; never strict attempts).
+ * Scores are left out for quizzes that don't show the score after submission.
+ */
+export interface StudyQuizResult {
+  quizId: string;
+  submissions: number;
+  bestScore?: number;
+  latestScore?: number;
+  maxScore?: number;
+  firstPracticedAt: string;
+  lastPracticedAt: string;
+}
+
+/**
+ * A student's study progress (spec backend/study-progress): covered ÷ lessons
+ * available in study mode (videos, articles and quizzes), where covered means
+ * studied, practised or completed in strict mode.
+ */
 export interface StudyProgress {
   studiedItems: number;
   totalItems: number;
   percentStudied: number;
   studiedItemIds: string[];
+  /** The student's practice results, per quiz. */
+  quizResults?: StudyQuizResult[];
 }
 
 export const studyKeys = {
   progress: (courseId: string, versionId: string) => ['study-progress', courseId, versionId] as const,
+  quizResults: (courseId: string, versionId: string) => ['study-quiz-results', courseId, versionId] as const,
 };
+
+/** The student's practice results in a course version, per quiz. */
+export function useStudyQuizResults(courseId: string, versionId: string, enabled = true) {
+  return useQuery({
+    queryKey: studyKeys.quizResults(courseId, versionId),
+    enabled: enabled && !!courseId && !!versionId,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/users/progress/courses/{courseId}/versions/{versionId}/study-quiz-results', {
+          params: { path: { courseId, versionId } },
+        }),
+      ) as unknown as StudyQuizResult[],
+  });
+}
+
+/** "4/5" for a practice score, or undefined when the quiz doesn't show scores or has nothing to score. */
+export function practiceScore(result: StudyQuizResult | undefined, which: 'bestScore' | 'latestScore' = 'bestScore'): string | undefined {
+  const score = result?.[which];
+  return score != null && result?.maxScore ? `${score}/${result.maxScore}` : undefined;
+}
 
 export function useStudyProgress(courseId: string, versionId: string, enabled = true) {
   return useQuery({

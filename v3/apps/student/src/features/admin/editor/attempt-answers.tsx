@@ -246,7 +246,7 @@ function AnswerStatus({ status }: { status: string }) {
   if (status === 'PENDING')
     return (
       <p className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-        <ClockIcon className="size-4" aria-hidden /> Waiting for review
+        <ClockIcon className="size-4" aria-hidden /> Awaiting review
       </p>
     );
   const correct = status === 'CORRECT';

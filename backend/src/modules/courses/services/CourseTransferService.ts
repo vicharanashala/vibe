@@ -273,6 +273,11 @@ export class CourseTransferService extends BaseService {
         version: version.version,
         description: version.description,
         supportLink: (version as any).supportLink,
+        // Left out for 'both' or unset, so bundles of ordinary courses keep
+        // their exact old shape.
+        ...(version.courseMode && version.courseMode !== 'both'
+          ? {courseMode: version.courseMode}
+          : {}),
       },
       modules,
       questionBanks,
@@ -341,6 +346,9 @@ export class CourseTransferService extends BaseService {
           version: bundle.version.version,
           description: bundle.version.description ?? '',
           supportLink: bundle.version.supportLink,
+          ...(bundle.version.courseMode
+            ? {courseMode: bundle.version.courseMode}
+            : {}),
           modules: [],
           createdAt: new Date(),
           updatedAt: new Date(),

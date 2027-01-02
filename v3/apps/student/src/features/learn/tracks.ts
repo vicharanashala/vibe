@@ -3,21 +3,26 @@ import { unwrap } from '@vibe/api';
 import { useCallback, useState } from 'react';
 
 import { courseKeys, visibleInOrder, type CourseVersion, type SectionItem } from '@/features/courses/queries';
+import { courseModeOf, itemsForTrack, type CourseMode, type TrackItem } from '@/features/study-mode/study-mode';
 import { api } from '@/lib/api';
 
 /**
- * Two ways through every course. Students see them as "Study mode" (blue) and
+ * Two ways through a course. Students see them as "Study mode" (blue) and
  * "Strict mode" (green); the ids stay blue/green so saved choices and
  * `?track=` links keep working.
  *
  * - **blue**  — study mode. Any device, no proctoring, any order (even in
- *   linear courses), rewatch and seek freely. **No progress is saved** and
- *   quizzes can't be taken. Lessons are read with `?mode=study`, so the
- *   backend skips the linear lock, never touches progress, and refuses items
- *   where the instructor has disabled study mode.
+ *   linear courses), rewatch and seek freely. **No strict progress is saved**;
+ *   quizzes are practice that never counts. Lessons are read with
+ *   `?mode=study`, so the backend skips the linear lock, never touches
+ *   progress, and refuses items where the instructor has disabled study mode.
  * - **green** — strict mode. Computer only, lessons in order when the course
  *   is linear, with every proctoring detector the course has. The only mode
  *   that saves progress.
+ *
+ * A course offers both unless its course mode is strict only or study only;
+ * then that one track is used whatever the saved choice or link says
+ * (`forcedTrack`).
  */
 export type Track = 'blue' | 'green';
 
@@ -25,7 +30,7 @@ export const TRACKS: Record<Track, { label: string; short: string; description: 
   blue: {
     label: 'Study mode',
     short: 'Study',
-    description: 'Watch and read freely, on any device. Doesn’t count towards your strict progress, and quizzes are taken in strict mode.',
+    description: 'Watch, read and practise quizzes freely, on any device. Doesn’t count towards your strict progress or certificate.',
   },
   green: {
     label: 'Strict mode',
@@ -33,6 +38,13 @@ export const TRACKS: Record<Track, { label: string; short: string; description: 
     description: 'On a computer, with proctoring. The only mode that counts towards your progress and certificate.',
   },
 };
+
+/** The one track a single-mode course uses, or undefined when it offers both. */
+export function forcedTrack(courseMode: CourseMode | undefined): Track | undefined {
+  if (courseMode === 'strict') return 'green';
+  if (courseMode === 'study') return 'blue';
+  return undefined;
+}
 
 export function parseTrack(value: unknown): Track | undefined {
   return value === 'blue' || value === 'green' ? value : undefined;
@@ -49,10 +61,17 @@ export function readTrack(versionId: string): Track {
   }
 }
 
-export function useCourseTrack(versionId: string): [Track, (t: Track) => void] {
-  const [track, setTrackState] = useState<Track>(() => readTrack(versionId));
+/**
+ * The student's track for a course and a setter that remembers it. In a
+ * single-mode course (`courseMode` strict or study) the track is that mode's,
+ * and the setter changes nothing.
+ */
+export function useCourseTrack(versionId: string, courseMode?: CourseMode): [Track, (t: Track) => void] {
+  const [chosen, setTrackState] = useState<Track>(() => readTrack(versionId));
+  const forced = forcedTrack(courseMode);
   const setTrack = useCallback(
     (t: Track) => {
+      if (forced) return;
       setTrackState(t);
       try {
         localStorage.setItem(storageKey(versionId), t);
@@ -60,9 +79,9 @@ export function useCourseTrack(versionId: string): [Track, (t: Track) => void] {
         // storage unavailable — the choice still applies for this visit
       }
     },
-    [versionId],
+    [versionId, forced],
   );
-  return [track, setTrack];
+  return [forced ?? chosen, setTrack];
 }
 
 export interface FlatItem extends SectionItem {
@@ -92,4 +111,18 @@ export function useFlatSyllabus(version: CourseVersion | undefined) {
     ? []
     : sections.flatMap((s, i) => visibleInOrder(results[i].data ?? []).map((item) => ({ ...item, ...s })));
   return { items, pending };
+}
+
+/**
+ * A whole-course item list for `track`: lessons in neither mode dropped, the
+ * rest tagged with `availableHere` (their own, section, module and course
+ * settings), in syllabus order.
+ */
+export function syllabusForTrack(version: CourseVersion | undefined, items: FlatItem[], track: Track): TrackItem<FlatItem>[] {
+  const courseMode = courseModeOf(version);
+  const modules = new Map((version?.modules ?? []).map((m) => [m.moduleId, m]));
+  return itemsForTrack(items, track, (item) => {
+    const module = modules.get(item.moduleId);
+    return { module, section: module?.sections.find((s) => s.sectionId === item.sectionId), courseMode };
+  });
 }
