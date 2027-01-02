@@ -1,31 +1,43 @@
 name: Deploy Frontend v3 to Firebase
 
-# Builds the v3 student/studio app (v3/apps/student) and deploys it to its own
-# Firebase Hosting site, next to the current frontend. Same backend, same
-# Firebase project; the current site is not touched.
+# Builds the v3 student/studio app (v3/apps/student) and deploys it to staging
+# or production, whichever is picked when starting the run.
 #
-# CI equivalent of the manual deploy:
-#   cd v3 && pnpm install && cd apps/student && pnpm exec vite build --mode production
-#   cd ../../.. && firebase deploy --only hosting:v3
+#                staging                              production
+#   Site         vibe-v3-staging.web.app              vibe-5b35a-v3 (vibe.vicharanashala.org)
+#   Backend      vibe-backend-staging (set below)     VITE_BASE_URL secret
+#   Environment  staging                              production
+#   Hosting      v3-staging                           v3  (firebase.json / .firebaserc)
 #
-# Target: hosting "v3" → site vibe-5b35a-v3 (firebase.json / .firebaserc).
-# Run it from the v3 branch ("Use workflow from: v3").
+# Any branch can go to staging ("Use workflow from: <branch>"), so a change can
+# be tried there before it is merged.
 #
-# Reads the same secrets as deploy-frontend.yml from the `production` GitHub
-# Environment (Settings → Environments → production):
-#   GCP_SA_KEY (needs Firebase Hosting Admin on vibe-5b35a)
-#   VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID,
-#   VITE_FIREBASE_APP_ID, VITE_BASE_URL, VITE_RECAPTCHA_SITE_KEY, VITE_IS_RECAPTCHA_ENABLED
-# VITE_BASE_URL is the backend URL with its /api prefix (as the current app
-# uses it); v3 adds /api itself, so the prefix is stripped here.
+# Secrets, read from the matching GitHub Environment:
+#   both:       GCP_SA_KEY (needs Firebase Hosting Admin on vibe-5b35a)
+#   production: VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN,
+#               VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_APP_ID, VITE_BASE_URL,
+#               VITE_RECAPTCHA_SITE_KEY, VITE_IS_RECAPTCHA_ENABLED
+#   staging:    IS_RECAPTCHA_ENABLED (the staging backend's own switch), and
+#               VITE_RECAPTCHA_SITE_KEY only when that is "true"
+# Staging shares production's Firebase project, so it reads the web config from
+# the project's public /__/firebase/init.json instead of needing its own copy.
 #
-# Before the first deploy, outside this repo (no backend code changes):
-#   - backend env APP_ORIGINS: add https://vibe-5b35a-v3.web.app (and any custom domain)
-#   - Firebase Auth → Settings → Authorized domains: add the same domain(s)
+# Once per site, outside this repo:
+#   - Firebase Hosting: create the site
+#   - Firebase Auth → Settings → Authorized domains: add its domain(s)
+#   - that backend's APP_ORIGINS: add https://<site>.web.app (and any custom domain)
 
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "Where to deploy"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - "staging"
+          - "production"
       run_tests:
         description: "Typecheck and run the frontend tests before deploying?"
         required: true
@@ -39,18 +51,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-frontend-v3
+  group: deploy-frontend-v3-${{ inputs.target }}
   cancel-in-progress: false
 
 env:
   NODE_VERSION: '22'
+  STAGING_BACKEND: https://vibe-backend-staging-239934307367.asia-south1.run.app
 
 jobs:
   deploy:
-    name: Build & deploy (v3)
+    name: Build & deploy (v3, ${{ inputs.target }})
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: ${{ inputs.target }}
     steps:
       - uses: actions/checkout@v4
 
@@ -76,6 +89,8 @@ jobs:
       - name: Write .env.production.local
         working-directory: v3/apps/student
         env:
+          TARGET: ${{ inputs.target }}
+          IS_RECAPTCHA_ENABLED: ${{ secrets.IS_RECAPTCHA_ENABLED }}
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
@@ -84,6 +99,16 @@ jobs:
           VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
           VITE_IS_RECAPTCHA_ENABLED: ${{ secrets.VITE_IS_RECAPTCHA_ENABLED }}
         run: |
+          if [ "$TARGET" = staging ]; then
+            config="$(curl -fsS --retry 3 https://vibe-5b35a.web.app/__/firebase/init.json)"
+            VITE_FIREBASE_API_KEY="$(jq -r '.apiKey // ""' <<< "$config")"
+            VITE_FIREBASE_AUTH_DOMAIN="$(jq -r '.authDomain // ""' <<< "$config")"
+            VITE_FIREBASE_PROJECT_ID="$(jq -r '.projectId // ""' <<< "$config")"
+            VITE_FIREBASE_APP_ID="$(jq -r '.appId // ""' <<< "$config")"
+            VITE_BASE_URL="$STAGING_BACKEND"
+            VITE_IS_RECAPTCHA_ENABLED="$IS_RECAPTCHA_ENABLED"
+          fi
+
           missing=""
           for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID VITE_BASE_URL; do
             [ -z "${!v}" ] && missing="$missing $v"
@@ -92,7 +117,7 @@ jobs:
             missing="$missing VITE_RECAPTCHA_SITE_KEY"
           fi
           if [ -n "$missing" ]; then
-            echo "::error::Missing secrets in the 'production' environment:$missing"
+            echo "::error::Missing values for $TARGET:$missing"
             exit 1
           fi
 
@@ -149,6 +174,6 @@ jobs:
       - name: Deploy to Firebase Hosting
         run: |
           npx --yes firebase-tools@latest deploy \
-            --only "hosting:v3" \
+            --only "hosting:${{ inputs.target == 'production' && 'v3' || 'v3-staging' }}" \
             --non-interactive \
-            --message "GitHub Actions (v3): ${GITHUB_SHA::7} by ${GITHUB_ACTOR}"
+            --message "GitHub Actions (v3 ${{ inputs.target }}): ${GITHUB_SHA::7} by ${GITHUB_ACTOR}"

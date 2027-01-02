@@ -23,6 +23,7 @@ import {
 } from 'routing-controllers';
 import { IUser } from '#root/shared/interfaces/models.js';
 import { OpenAPI, ResponseSchema } from 'routing-controllers-openapi';
+import {NoModeAvailableErrorResponse} from '#courses/classes/validators/AvailabilityValidators.js';
 import { COURSES_TYPES } from '#courses/types.js';
 import { BadRequestErrorResponse } from '#shared/middleware/errorHandler.js';
 import { CourseVersion } from '#courses/classes/transformers/CourseVersion.js';
@@ -47,6 +48,9 @@ import {
   GetCourseVersionWatchTimeParams,
   UpdateCourseVersionStatusBody,
   UpdateCourseVersionStatusParams,
+  UpdateCourseModeBody,
+  UpdateCourseModeParams,
+  UpdateCourseModeResponse,
   ReadCourseVersionCohortsParams,
   CohortsQuery,
   CohortsResponse,
@@ -619,6 +623,76 @@ Accessible to:
       },
     });
     return updatedVersion;
+  }
+
+  @OpenAPI({
+    summary: 'Set the course mode',
+    description: `Sets which modes the course version is offered in: both (default; each module, section and item follows its own settings), strict (the whole course is strict mode only) or study (the whole course is study mode only). Lower settings are kept but ignored until the course is back to both, a switch refused with 409 NO_MODE_AVAILABLE if it would leave any module, section or item in neither mode. Recomputes strict totals and every enrolled student's strict progress.<br/>
+Accessible to:
+- Instructors or managers of the course.`,
+  })
+  @Authorized()
+  @HttpCode(200)
+  @Put('/versions/:versionId/mode')
+  @UseInterceptor(AuditTrailsHandler)
+  @ResponseSchema(UpdateCourseModeResponse, {
+    description: 'Course mode updated successfully',
+  })
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'Bad Request Error',
+    statusCode: 400,
+  })
+  @ResponseSchema(CourseVersionNotFoundErrorResponse, {
+    description: 'Course version not found',
+    statusCode: 404,
+  })
+  @ResponseSchema(NoModeAvailableErrorResponse, {
+    description:
+      'NO_MODE_AVAILABLE: back to both would leave a module, section or item in neither mode',
+    statusCode: 409,
+  })
+  async updateCourseMode(
+    @Params() params: UpdateCourseModeParams,
+    @Body() body: UpdateCourseModeBody,
+    @Ability(getCourseVersionAbility) {ability, user},
+    @Req() req: Request,
+  ): Promise<UpdateCourseModeResponse> {
+    const {versionId} = params;
+    const courseVersionSubject = subject('CourseVersion', {versionId});
+    if (!ability.can(CourseVersionActions.Modify, courseVersionSubject)) {
+      throw new ForbiddenError(
+        'You do not have permission to modify this course version',
+      );
+    }
+
+    const {courseId, before, courseMode} =
+      await this.courseVersionService.updateCourseMode(
+        versionId,
+        body.courseMode,
+      );
+
+    setAuditTrail(req, {
+      category: AuditCategory.COURSE_VERSION,
+      action: AuditAction.COURSE_VERSION_UPDATE_MODE,
+      actor: {
+        id: ObjectId.createFromHexString(user._id.toString()),
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
+        role: user.roles,
+      },
+      context: {
+        courseVersionId: ObjectId.createFromHexString(versionId),
+        courseId: ObjectId.createFromHexString(courseId),
+      },
+      changes: {
+        before: {courseMode: before},
+        after: {courseMode},
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    });
+    return {versionId, courseMode};
   }
 
   @OpenAPI({

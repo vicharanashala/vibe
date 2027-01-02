@@ -1,8 +1,9 @@
 import {CreateAttemptResponse} from '#quizzes/classes/validators/QuizValidator.js';
 
-export function hideExplanationForStartAttempt(
-  attempt: CreateAttemptResponse,
-): CreateAttemptResponse {
+/** For strict attempts and practice ones, which have no skip details. */
+export function hideExplanationForStartAttempt<
+  T extends Pick<CreateAttemptResponse, 'questionRenderViews'>,
+>(attempt: T): T {
   if (!attempt.questionRenderViews) {
     return attempt;
   }

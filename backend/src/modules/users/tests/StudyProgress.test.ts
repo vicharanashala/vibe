@@ -431,11 +431,11 @@ describe('Study progress', () => {
   });
 
   describe('progress', () => {
-    it('counts study views and strict completions over study-allowed videos and articles only', async () => {
+    it('counts study views and strict completions over study-allowed videos, articles and quizzes only', async () => {
       await seedCourse();
       const v1 = await addVideo();
       const v2 = await addVideo();
-      await addQuiz();
+      const quiz = await addQuiz();
       const otherSection = await addSection();
       const strictOnly = await addVideo(otherSection);
       await putSection(false, 'test-token', otherSection).expect(200);
@@ -447,13 +447,16 @@ describe('Study progress', () => {
       await completeInStrict(studentId, strictOnly);
 
       const res = await progress(token).expect(ok(200));
+      // v1, v2, v3 and the study-allowed quiz; not the strict-only video.
       expect(res.body).toMatchObject({
         studiedItems: 2,
-        totalItems: 3,
-        percentStudied: 67,
+        totalItems: 4,
+        percentStudied: 50,
+        quizResults: [],
       });
       expect([...res.body.studiedItemIds].sort()).toEqual([v1, v2].sort());
       expect(res.body.studiedItemIds).not.toContain(v3);
+      expect(res.body.studiedItemIds).not.toContain(quiz);
     }, 90000);
 
     it('follows the teacher turning study mode off for a studied lesson', async () => {
