@@ -28,6 +28,31 @@ export class MinimaxClient {
     user: string,
     maxTokens = 8000,
   ): Promise<unknown> {
+    const content = await this.complete(system, user, maxTokens, 0.4);
+    return parseModelJson(content);
+  }
+
+  /**
+   * Send one prompt and return the model's plain-text answer.
+   *
+   * The direct path's askJson() is JSON-only, which is the wrong shape for a
+   * conversational tutor. This shares the same transport, credentials and
+   * retry/timeout behaviour, and only the response decoding differs.
+   */
+  async askText(
+    system: string,
+    user: string,
+    maxTokens = 1200,
+  ): Promise<string> {
+    return this.complete(system, user, maxTokens, 0.3);
+  }
+
+  private async complete(
+    system: string,
+    user: string,
+    maxTokens: number,
+    temperature: number,
+  ): Promise<string> {
     const {apiKey, url, model} = smartBloomConfig.minimax;
     if (!apiKey)
       throw new MinimaxError('MINIMAX_API_KEY is not set on the server');
@@ -38,7 +63,7 @@ export class MinimaxClient {
         {role: 'system', content: system},
         {role: 'user', content: user},
       ],
-      temperature: 0.4,
+      temperature,
       max_tokens: maxTokens,
     });
 
@@ -79,8 +104,7 @@ export class MinimaxClient {
             `MiniMax error ${statusCode}: ${json?.base_resp?.status_msg ?? 'unknown'}`,
           );
         }
-        const content: string = json?.choices?.[0]?.message?.content ?? '';
-        return parseModelJson(content);
+        return json?.choices?.[0]?.message?.content ?? '';
       } catch (error) {
         lastError = error;
         const retriable =

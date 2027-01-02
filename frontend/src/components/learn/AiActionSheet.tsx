@@ -1,19 +1,15 @@
 import { MessageSquare, Mic, MessagesSquare, Sparkles } from "lucide-react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import type { AiActionId } from "./AiCompanion";
+import { AiChatPanel } from "./AiChatPanel";
+import type { LessonChatContext } from "@/hooks/useLessonChat";
 
-// Only chat / talk / discussion render here. "report" is handled by the existing
-// FlagModal in the parent (a real, wired feature).
+// "chat" is a real, wired feature now. "talk" and "discussion" still render
+// the placeholder. "report" is handled by the existing FlagModal in the parent.
 const content: Record<
-  Exclude<AiActionId, "report">,
+  Exclude<AiActionId, "report" | "chat">,
   { title: string; icon: typeof MessageSquare; blurb: string }
 > = {
-  chat: {
-    title: "AI chat",
-    icon: MessageSquare,
-    blurb:
-      "Ask questions about this lesson and get instant explanations. Your AI study companion is coming soon.",
-  },
   talk: {
     title: "AI talk",
     icon: Mic,
@@ -30,16 +26,27 @@ const content: Record<
 
 type Props = {
   active: Exclude<AiActionId, "report"> | null;
+  /** Current lesson, passed down from the lesson page for grounded answers. */
+  lesson?: LessonChatContext | null;
   onClose: () => void;
 };
 
-export function AiActionSheet({ active, onClose }: Props) {
-  const data = active ? content[active] : null;
+export function AiActionSheet({ active, lesson = null, onClose }: Props) {
+  const data = active && active !== "chat" ? content[active] : null;
 
   return (
     <Sheet open={!!active} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="bg-card text-card-foreground sm:max-w-md">
-        {data && (
+      <SheetContent side="right" className="bg-card text-card-foreground w-full sm:max-w-md">
+        <SheetTitle className="sr-only">{data?.title ?? "AI chat"}</SheetTitle>
+        <SheetDescription className="sr-only">
+          {data?.blurb ?? "Ask a question about your current lesson."}
+        </SheetDescription>
+        {active === "chat" ? (
+          <AiChatPanel
+            key={[lesson?.courseId, lesson?.courseVersionId, lesson?.itemId, lesson?.cohortId].join(":")}
+            lesson={lesson}
+          />
+        ) : data ? (
           <div className="flex h-full flex-col p-6">
             <div className="mb-2 inline-flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
               <Sparkles className="h-3 w-3" /> AI companion
@@ -60,7 +67,7 @@ export function AiActionSheet({ active, onClose }: Props) {
               </p>
             </div>
           </div>
-        )}
+        ) : null}
       </SheetContent>
     </Sheet>
   );

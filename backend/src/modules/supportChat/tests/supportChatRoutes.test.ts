@@ -29,6 +29,10 @@ describe('support chat route mounting', () => {
     expect(mountedPaths()).toContain('/api/support/chat/message');
   });
 
+  it('serves the lesson-aware AI chat under /api/support/chat', () => {
+    expect(mountedPaths()).toContain('/api/support/chat/lesson');
+  });
+
   it('serves the admin dashboard under /api/admin/support', () => {
     expect(mountedPaths()).toContain('/api/admin/support/dashboard');
   });

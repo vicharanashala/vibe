@@ -13,14 +13,15 @@ import {
   NotFoundError,
 } from 'routing-controllers';
 import { ObjectId } from 'mongodb';
-import { ChatMessageResponse, SUPPORT_CHAT_TYPES } from '../types.js';
-import { ChatService } from '../services/index.js';
+import { ChatMessageResponse, LessonChatResponse, SUPPORT_CHAT_TYPES } from '../types.js';
+import { ChatService, LessonChatService } from '../services/index.js';
 import {
   ChatHistoryQuery,
   ChatMessageBody,
   ChatMessageQuery,
   EscalateQuestionBody,
   FAQSearchQuery,
+  LessonChatBody,
   RateQuestionBody,
   SupportQuestionPathParams,
 } from '../classes/validators/SupportChatValidators.js';
@@ -30,7 +31,11 @@ import {
 @JsonController('/support/chat')
 @injectable()
 export class ChatController {
-  constructor(@inject(SUPPORT_CHAT_TYPES.ChatService) private chatService: ChatService) {}
+  constructor(
+    @inject(SUPPORT_CHAT_TYPES.ChatService) private chatService: ChatService,
+    @inject(SUPPORT_CHAT_TYPES.LessonChatService)
+    private lessonChatService: LessonChatService
+  ) {}
 
   @Post('/message')
   @Authorized()
@@ -61,6 +66,34 @@ export class ChatController {
       courseId,
       courseVersionId,
       cohortId
+    );
+  }
+
+  /**
+   * Lesson-aware tutor. Separate from /message on purpose: this path answers
+   * from the current lesson and never touches the FAQ bank or the admin
+   * escalation queue.
+   */
+  @Post('/lesson')
+  @Authorized()
+  async sendLessonMessage(
+    @CurrentUser() user: any,
+    @Body() body: LessonChatBody
+  ): Promise<LessonChatResponse> {
+    if (!user?._id || !ObjectId.isValid(user._id)) {
+      throw new ForbiddenError("A valid student session is required.");
+    }
+    return this.lessonChatService.answerLessonQuestion(
+      new ObjectId(user._id),
+      body.question,
+      {
+        courseId: body.context.courseId,
+        courseVersionId: body.context.courseVersionId,
+        itemId: body.context.itemId,
+        cohortId: body.context.cohortId,
+        moduleId: body.context.moduleId,
+        sectionId: body.context.sectionId,
+      }
     );
   }
 
