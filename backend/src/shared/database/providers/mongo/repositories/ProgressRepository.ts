@@ -1,11 +1,18 @@
-import { IAdminSkip, IProgress, IWatchTime } from '#shared/interfaces/models.js';
-import { IAttempt } from '#quizzes/interfaces/grading.js';
-import { injectable, inject } from 'inversify';
-import { Collection, ObjectId, ClientSession } from 'mongodb';
-import { MongoDatabase } from '../MongoDatabase.js';
-import { GLOBAL_TYPES } from '#root/types.js';
-import { BadRequestError, InternalServerError } from 'routing-controllers';
-import { ActiveUserDto, Course, CourseVersion, VideoUserAnalytics, VideoUserAnalyticsResponse } from '#root/modules/courses/classes/index.js';
+import {IAdminSkip, IProgress, IWatchTime} from '#shared/interfaces/models.js';
+import {IAttempt} from '#quizzes/interfaces/grading.js';
+import {injectable, inject} from 'inversify';
+import {Collection, ObjectId, ClientSession} from 'mongodb';
+import {MongoDatabase} from '../MongoDatabase.js';
+import {strictModeEnabledExpr} from '../strictModeExpr.js';
+import {GLOBAL_TYPES} from '#root/types.js';
+import {BadRequestError, InternalServerError} from 'routing-controllers';
+import {
+  ActiveUserDto,
+  Course,
+  CourseVersion,
+  VideoUserAnalytics,
+  VideoUserAnalyticsResponse,
+} from '#root/modules/courses/classes/index.js';
 
 type CurrentProgress = Pick<
   IProgress,
@@ -194,6 +201,45 @@ class ProgressRepository {
 
     // filter out hidden/deleted items from completed items
     return completedIds.filter(id => !hiddenSet.has(id));
+  }
+
+  /**
+   * Like getCompletedItems, but keeps completions of lessons that are out of
+   * strict mode (still dropping hidden and deleted ones). Study progress
+   * counts a strict completion even after the lesson left strict mode (spec
+   * backend/study-progress); strict progress keeps using getCompletedItems.
+   */
+  async getCompletedItemIdsIgnoringStrictMode(
+    userId: string,
+    courseId: string,
+    courseVersionId: string,
+    cohortId?: string,
+    session?: ClientSession,
+  ): Promise<string[]> {
+    await this.init();
+
+    const distinctItemIds = await this.watchTimeCollection.distinct(
+      'itemId',
+      {
+        userId: new ObjectId(userId),
+        courseId: new ObjectId(courseId),
+        courseVersionId: new ObjectId(courseVersionId),
+        endTime: {$exists: true, $ne: null},
+        isDeleted: {$ne: true},
+        ...(cohortId ? this.cohortIdMatch(cohortId) : {cohortId: null}),
+      },
+      {session},
+    );
+    const hidden = new Set(
+      (
+        await this.getHiddenOrDeletedItems(courseVersionId, session, {
+          includeOutOfStrictMode: false,
+        })
+      ).map(i => i.itemId.toString()),
+    );
+    return distinctItemIds
+      .map(id => id.toString())
+      .filter(id => !hidden.has(id));
   }
 
   async getAllDistinctCompletedItems(
@@ -1749,9 +1795,14 @@ class ProgressRepository {
     return Math.floor(totalMs / 1000);
   }
 
+  /**
+   * Items of a version that don't count in strict progress: hidden, deleted
+   * and (unless `includeOutOfStrictMode` is false) out of strict mode.
+   */
   async getHiddenOrDeletedItems(
     courseVersionId: string,
     session?: ClientSession,
+    {includeOutOfStrictMode = true}: {includeOutOfStrictMode?: boolean} = {},
   ): Promise<
     { itemId: string;}[]
   > {
@@ -1787,22 +1838,20 @@ class ProgressRepository {
                 $or: [
                   {$eq: ['$itemsGroup.items.isHidden', true]},
                   {$eq: ['$itemsGroup.items.isDeleted', true]},
-                  {
-                    $eq: [
-                      {
-                        $ifNull: [
-                          '$itemsGroup.items.strictModeEnabled',
-                          {
-                            $ifNull: [
-                              '$modules.sections.strictModeEnabled',
-                              {$ifNull: ['$modules.strictModeEnabled', true]},
-                            ],
-                          },
-                        ],
-                      },
-                      false,
-                    ],
-                  },
+                  ...(includeOutOfStrictMode
+                    ? [
+                        {
+                          $eq: [
+                            strictModeEnabledExpr({
+                              item: '$itemsGroup.items.strictModeEnabled',
+                              section: '$modules.sections.strictModeEnabled',
+                              module: '$modules.strictModeEnabled',
+                            }),
+                            false,
+                          ],
+                        },
+                      ]
+                    : []),
                 ],
               },
             },

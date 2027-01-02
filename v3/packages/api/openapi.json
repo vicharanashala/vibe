@@ -3296,6 +3296,17 @@
       "example": "https://discord.gg/abc123",
       "readOnly": true
      },
+     "courseMode": {
+      "type": "string",
+      "enum": [
+       "both",
+       "strict",
+       "study"
+      ],
+      "description": "Which modes the course is offered in. 'strict' or 'study' overrides every module, section and item mode setting; a version saved without one reads as 'both'.",
+      "example": "both",
+      "readOnly": true
+     },
      "cohorts": {
       "items": {},
       "type": "array",
@@ -3545,6 +3556,60 @@
     "type": "object",
     "required": [
      "versionStatus"
+    ]
+   },
+   "UpdateCourseModeParams": {
+    "properties": {
+     "versionId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "title": "Version ID",
+      "description": "ID of the course version to update"
+     }
+    },
+    "type": "object",
+    "required": [
+     "versionId"
+    ]
+   },
+   "UpdateCourseModeBody": {
+    "properties": {
+     "courseMode": {
+      "type": "string",
+      "enum": [
+       "both",
+       "strict",
+       "study"
+      ],
+      "description": "'both' (default) offers every lesson per its own module, section and item settings; 'strict' or 'study' makes the whole course that one mode, keeping but ignoring the lower settings.",
+      "example": "strict"
+     }
+    },
+    "type": "object",
+    "required": [
+     "courseMode"
+    ]
+   },
+   "UpdateCourseModeResponse": {
+    "properties": {
+     "versionId": {
+      "type": "string",
+      "description": "ID of the course version"
+     },
+     "courseMode": {
+      "type": "string",
+      "enum": [
+       "both",
+       "strict",
+       "study"
+      ],
+      "description": "The course mode now stored"
+     }
+    },
+    "type": "object",
+    "required": [
+     "versionId",
+     "courseMode"
     ]
    },
    "CreateModuleBody": {
@@ -5427,6 +5492,14 @@
      },
      "supportLink": {
       "type": "string"
+     },
+     "courseMode": {
+      "type": "string",
+      "enum": [
+       "both",
+       "strict",
+       "study"
+      ]
      }
     },
     "type": "object",
@@ -5569,6 +5642,125 @@
      }
     },
     "type": "object"
+   },
+   "AvailabilityBody": {
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "inherit",
+       "both",
+       "study",
+       "strict"
+      ],
+      "title": "Available in",
+      "description": "Sets both mode settings at once: 'inherit' clears both (follow the level above), 'both' is study on and strict on, 'study' is study on and strict off, 'strict' is study off and strict on. There is no value for neither mode.",
+      "example": "study"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mode"
+    ]
+   },
+   "ItemAvailabilityResponse": {
+    "properties": {
+     "itemId": {
+      "type": "string",
+      "description": "ID of the item",
+      "readOnly": true
+     },
+     "studyModeEnabled": {
+      "type": "boolean",
+      "description": "The item's own study-mode setting after the update (null = inherit)",
+      "nullable": true,
+      "readOnly": true
+     },
+     "strictModeEnabled": {
+      "type": "boolean",
+      "description": "The item's own strict-mode setting after the update (null = inherit)",
+      "nullable": true,
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "itemId"
+    ]
+   },
+   "NoModeNodeResponse": {
+    "properties": {
+     "level": {
+      "type": "string",
+      "enum": [
+       "module",
+       "section",
+       "item"
+      ],
+      "description": "Which level the node is",
+      "readOnly": true
+     },
+     "id": {
+      "type": "string",
+      "description": "ID of the module, section or item",
+      "readOnly": true
+     },
+     "name": {
+      "type": "string",
+      "description": "Its name",
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "level",
+     "id",
+     "name"
+    ]
+   },
+   "NoModeAvailableDetails": {
+    "properties": {
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/NoModeNodeResponse"
+      },
+      "type": "array",
+      "description": "The first 20 modules, sections and items that would be left in neither mode",
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "nodes"
+    ]
+   },
+   "NoModeAvailableErrorResponse": {
+    "properties": {
+     "message": {
+      "type": "string",
+      "description": "The error message",
+      "readOnly": true
+     },
+     "name": {
+      "type": "string",
+      "enum": [
+       "NO_MODE_AVAILABLE"
+      ],
+      "description": "Always NO_MODE_AVAILABLE",
+      "readOnly": true
+     },
+     "details": {
+      "$ref": "#/components/schemas/NoModeAvailableDetails",
+      "description": "The nodes left without a mode",
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "message",
+     "name",
+     "details"
+    ]
    },
    "InviteIdParams": {
     "properties": {
@@ -8718,6 +8910,109 @@
      "questionBanks"
     ]
    },
+   "PracticeQuizParams": {
+    "properties": {
+     "quizId": {
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "type": "string",
+      "description": "ID of the quiz"
+     }
+    },
+    "type": "object",
+    "required": [
+     "quizId"
+    ]
+   },
+   "SubmitPracticeParams": {
+    "properties": {
+     "quizId": {
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "type": "string",
+      "description": "ID of the quiz"
+     },
+     "practiceId": {
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "type": "string",
+      "description": "ID of the practice attempt"
+     }
+    },
+    "type": "object",
+    "required": [
+     "quizId",
+     "practiceId"
+    ]
+   },
+   "StartPracticeBody": {
+    "properties": {
+     "courseId": {
+      "minLength": 1,
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "description": "ID of the course"
+     },
+     "versionId": {
+      "minLength": 1,
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "description": "ID of the course version"
+     }
+    },
+    "type": "object",
+    "required": [
+     "courseId",
+     "versionId"
+    ]
+   },
+   "StartPracticeResponse": {
+    "properties": {
+     "practiceId": {
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "type": "string",
+      "description": "ID of the practice attempt (expires after 24 hours)"
+     },
+     "questionRenderViews": {
+      "items": {
+       "$ref": "#/components/schemas/QuestionRenderView"
+      },
+      "type": "array",
+      "description": "The drawn questions without answers, exactly as a strict attempt draws them"
+     },
+     "details": {
+      "type": "object",
+      "description": "The quiz's details, including its show*AfterSubmission settings"
+     }
+    },
+    "type": "object",
+    "required": [
+     "practiceId",
+     "questionRenderViews",
+     "details"
+    ]
+   },
+   "SubmitPracticeBody": {
+    "properties": {
+     "answers": {
+      "items": {
+       "$ref": "#/components/schemas/QuestionAnswer"
+      },
+      "type": "array",
+      "description": "Answers for the practice attempt, as for a strict attempt"
+     }
+    },
+    "type": "object"
+   },
+   "PracticeAnswer": {
+    "properties": {
+     "questionId": {
+      "pattern": "^[0-9a-fA-F]{24}$",
+      "type": "string"
+     }
+    },
+    "type": "object",
+    "required": [
+     "questionId"
+    ]
+   },
    "GetUserProgressParams": {
     "properties": {
      "courseId": {
@@ -9455,6 +9750,90 @@
      "itemId",
      "moduleId",
      "sectionId"
+    ]
+   },
+   "StudyQuizResultResponse": {
+    "properties": {
+     "quizId": {
+      "type": "string",
+      "description": "ID of the quiz",
+      "readOnly": true
+     },
+     "submissions": {
+      "type": "integer",
+      "description": "Number of practice submissions",
+      "readOnly": true
+     },
+     "bestScore": {
+      "type": "number",
+      "description": "Best practice score; left out when the quiz doesn't show the score after submission",
+      "readOnly": true
+     },
+     "latestScore": {
+      "type": "number",
+      "description": "Latest practice score; left out like bestScore",
+      "readOnly": true
+     },
+     "maxScore": {
+      "type": "number",
+      "description": "Maximum score; left out like bestScore",
+      "readOnly": true
+     },
+     "firstPracticedAt": {
+      "oneOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "format": "date-time",
+        "type": "string"
+       }
+      ],
+      "description": "First practice submission",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+     },
+     "lastPracticedAt": {
+      "oneOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "format": "date-time",
+        "type": "string"
+       }
+      ],
+      "description": "Latest practice submission",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "quizId",
+     "submissions",
+     "firstPracticedAt",
+     "lastPracticedAt"
+    ]
+   },
+   "StudyProgressResponse": {
+    "properties": {
+     "quizResults": {
+      "items": {
+       "$ref": "#/components/schemas/StudyQuizResultResponse"
+      },
+      "type": "array",
+      "description": "The caller's study quiz results (practice only, never strict attempts)",
+      "readOnly": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "quizResults"
     ]
    },
    "ContentCountsValidator": {
@@ -16946,6 +17325,54 @@
      "message"
     ]
    },
+   "YouTubeVideoIdParams": {
+    "properties": {
+     "videoId": {
+      "pattern": "^[A-Za-z0-9_-]{11}$",
+      "type": "string",
+      "minLength": 1,
+      "description": "11-character YouTube video id",
+      "example": "QJNwK2uJyGs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "videoId"
+    ]
+   },
+   "YouTubeCaptionCue": {
+    "properties": {
+     "start": {
+      "type": "number"
+     },
+     "end": {
+      "type": "number"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "type": "object",
+    "required": [
+     "start",
+     "end",
+     "text"
+    ]
+   },
+   "YouTubeCaptionsResponse": {
+    "properties": {
+     "cues": {
+      "items": {
+       "$ref": "#/components/schemas/YouTubeCaptionCue"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cues"
+    ]
+   },
    "VersionScoped": {
     "properties": {
      "versionId": {
@@ -21309,9 +21736,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "additionalProperties": true,
-         "description": "Unresolved backend $ref: #/components/schemas/StudyProgressResponse"
+         "$ref": "#/components/schemas/StudyProgressResponse"
         }
        }
       },
@@ -21322,7 +21747,56 @@
     "tags": [
      "Progress"
     ],
-    "description": "Study-allowed videos and articles the caller studied in study mode or completed in strict mode, over all study-allowed videos and articles. Separate from (and never part of) strict progress."
+    "description": "Study-allowed videos, articles and quizzes the caller studied or practised in study mode or completed in strict mode, over all study-allowed videos, articles and quizzes, with their study quiz results. Separate from (and never part of) strict progress."
+   }
+  },
+  "/api/users/progress/courses/{courseId}/versions/{versionId}/study-quiz-results": {
+   "get": {
+    "operationId": "ProgressController.getStudyQuizResults",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "courseId",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "type": "string",
+       "minLength": 1,
+       "description": "Course ID to retrieve progress for"
+      }
+     },
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "type": "string",
+       "minLength": 1,
+       "description": "Course version ID to retrieve progress for"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/StudyQuizResultResponse"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": "Study quiz results"
+     }
+    },
+    "summary": "Get the caller's study quiz results in a course version",
+    "tags": [
+     "Progress"
+    ],
+    "description": "Per quiz the caller practised in study mode: number of practice submissions, best and latest score, maximum score, first and last practice. Scores are left out for quizzes that don't show the score after submission. Strict attempts never appear here."
    }
   },
   "/api/users/progress/courses/{courseId}/versions/{versionId}/": {
@@ -24859,6 +25333,82 @@
     "description": "Updates course status to archive and unarchive.<br/>\n  Accessible to:\n  - Instructor or manager for the course."
    }
   },
+  "/api/courses/versions/{versionId}/mode": {
+   "put": {
+    "operationId": "CourseVersionController.updateCourseMode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version to update"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateCourseModeBody"
+       }
+      }
+     },
+     "description": "UpdateCourseModeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateCourseModeResponse"
+        }
+       }
+      },
+      "description": "Course mode updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CourseVersionNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Course version not found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoModeAvailableErrorResponse"
+        }
+       }
+      },
+      "description": "NO_MODE_AVAILABLE: back to both would leave a module, section or item in neither mode"
+     }
+    },
+    "summary": "Set the course mode",
+    "tags": [
+     "Course Versions"
+    ],
+    "description": "Sets which modes the course version is offered in: both (default; each module, section and item follows its own settings), strict (the whole course is strict mode only) or study (the whole course is study mode only). Lower settings are kept but ignored until the course is back to both, a switch refused with 409 NO_MODE_AVAILABLE if it would leave any module, section or item in neither mode. Recomputes strict totals and every enrolled student's strict progress.<br/>\nAccessible to:\n- Instructors or managers of the course."
+   }
+  },
   "/api/courses/{courseId}/versions/{versionId}/cohorts": {
    "get": {
     "operationId": "CourseVersionController.getCourseVersionCohorts",
@@ -26849,6 +27399,93 @@
     "description": "Includes or removes this item from strict mode and strict progress (overriding its section and module), or clears the setting (null) so it inherits again.<br/>\nAccessible to:\n- Instructors, managers, and teaching assistants of the course."
    }
   },
+  "/api/courses/versions/{versionId}/items/{itemId}/availability": {
+   "put": {
+    "operationId": "ItemController.updateAvailability",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version"
+      }
+     },
+     {
+      "in": "path",
+      "name": "itemId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Item ID",
+       "description": "ID of the item"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AvailabilityBody"
+       }
+      }
+     },
+     "description": "AvailabilityBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemAvailabilityResponse"
+        }
+       }
+      },
+      "description": "Item availability updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Item not found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoModeAvailableErrorResponse"
+        }
+       }
+      },
+      "description": "NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode"
+     }
+    },
+    "summary": "Set this item's availability (study mode, strict mode or both)",
+    "tags": [
+     "Course Items"
+    ],
+    "description": "Sets the item's own study-mode and strict-mode settings at once from one value: inherit (clears both, follow its section and module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>\nAccessible to:\n- Instructors, managers, and teaching assistants of the course."
+   }
+  },
   "/api/courses/versions/{versionId}/items/{itemId}/lock": {
    "put": {
     "operationId": "ItemController.updateLock",
@@ -27555,6 +28192,93 @@
     "description": "Includes or removes every section and item in the module from strict mode and strict progress (unless overridden below), or clears the setting (null) so it inherits default strict-mode inclusion.<br/>\nAccessible to:\n- Instructors or managers of the course."
    }
   },
+  "/api/courses/versions/{versionId}/modules/{moduleId}/availability": {
+   "put": {
+    "operationId": "ModuleController.updateAvailability",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version containing the module"
+      }
+     },
+     {
+      "in": "path",
+      "name": "moduleId",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Module ID",
+       "description": "ID of the module to be updated"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AvailabilityBody"
+       }
+      }
+     },
+     "description": "AvailabilityBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModuleDataResponse"
+        }
+       }
+      },
+      "description": "Module availability updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModuleNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Module not found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoModeAvailableErrorResponse"
+        }
+       }
+      },
+      "description": "NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode"
+     }
+    },
+    "summary": "Set this module's availability (study mode, strict mode or both)",
+    "tags": [
+     "Course Modules"
+    ],
+    "description": "Sets the module's study-mode and strict-mode settings at once from one value: inherit (clears both), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>\nAccessible to:\n- Instructors or managers of the course."
+   }
+  },
   "/api/courses/versions/{versionId}/modules/{moduleId}/lock": {
    "put": {
     "operationId": "ModuleController.updateLock",
@@ -28043,6 +28767,107 @@
      "Course Sections"
     ],
     "description": "Includes or removes every item in the section from strict mode and strict progress (overriding the module), or clears the setting (null) so the section inherits from its module again.<br/>\nAccessible to:\n- Instructors or managers of the course."
+   }
+  },
+  "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/availability": {
+   "put": {
+    "operationId": "SectionController.updateAvailability",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "versionId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Version ID",
+       "description": "ID of the course version containing the module"
+      }
+     },
+     {
+      "in": "path",
+      "name": "moduleId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Module ID",
+       "description": "ID of the module containing the section"
+      }
+     },
+     {
+      "in": "path",
+      "name": "sectionId",
+      "required": true,
+      "schema": {
+       "minLength": 1,
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "title": "Section ID",
+       "description": "ID of the section"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AvailabilityBody"
+       }
+      }
+     },
+     "description": "AvailabilityBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SectionDataResponse"
+        }
+       }
+      },
+      "description": "Section availability updated successfully"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request Error"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SectionNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Section not found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoModeAvailableErrorResponse"
+        }
+       }
+      },
+      "description": "NO_MODE_AVAILABLE: the change would leave a module, section or item in neither mode"
+     }
+    },
+    "summary": "Set this section's availability (study mode, strict mode or both)",
+    "tags": [
+     "Course Sections"
+    ],
+    "description": "Sets the section's study-mode and strict-mode settings at once from one value: inherit (clears both, follow the module), both, study (study mode only) or strict (strict mode only). Refused with 409 NO_MODE_AVAILABLE if any module, section or item would be left in neither mode.<br/>\nAccessible to:\n- Instructors or managers of the course."
    }
   },
   "/api/courses/versions/{versionId}/modules/{moduleId}/sections/{sectionId}/lock": {
@@ -31798,6 +32623,146 @@
      "Quiz Attempts"
     ],
     "description": "Exports all attempts for a specific quiz."
+   }
+  },
+  "/api/quizzes/{quizId}/practice": {
+   "post": {
+    "operationId": "PracticeController.start",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "quizId",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "type": "string",
+       "description": "ID of the quiz"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartPracticeBody"
+       }
+      }
+     },
+     "description": "StartPracticeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartPracticeResponse"
+        }
+       }
+      },
+      "description": "Practice attempt started"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttemptNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Quiz not found in this course version"
+     }
+    },
+    "summary": "Start a study-mode practice attempt",
+    "tags": [
+     "Quiz Practice"
+    ],
+    "description": "Draws the quiz's questions as a strict attempt would, for practice in study mode. Never uses or changes strict attempts, deadlines or progress. Refused with STUDY_MODE_DISABLED where study mode is off, CONTENT_LOCKED when locked, 404 when the quiz isn't in the course version.<br/>\nAccessible to:\n- Anyone enrolled in the course version."
+   }
+  },
+  "/api/quizzes/{quizId}/practice/{practiceId}/submit": {
+   "post": {
+    "operationId": "PracticeController.submit",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "quizId",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "type": "string",
+       "description": "ID of the quiz"
+      }
+     },
+     {
+      "in": "path",
+      "name": "practiceId",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{24}$",
+       "type": "string",
+       "description": "ID of the practice attempt"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitPracticeBody"
+       }
+      }
+     },
+     "description": "SubmitPracticeBody",
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubmitAttemptResponse"
+        }
+       }
+      },
+      "description": "Practice attempt graded"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BadRequestErrorResponse"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttemptNotFoundErrorResponse"
+        }
+       }
+      },
+      "description": "Practice attempt not found"
+     }
+    },
+    "summary": "Submit a study-mode practice attempt",
+    "tags": [
+     "Quiz Practice"
+    ],
+    "description": "Grades the practice attempt like a strict attempt and returns the result exactly as the quiz's own after-submission settings allow. Submitting again returns the first result; 410 once the attempt is over 24 hours old. Stores a study result for students only, never a strict submission.<br/>\nAccessible to:\n- The student who started it."
    }
   },
   "/api/ejection-policies/": {
@@ -37176,6 +38141,42 @@
      "Share Links"
     ],
     "description": "Checks at paste time whether the video can be embedded. A video ViBe cannot embed cannot be tracked either, so the instructor is told before any share link is generated."
+   }
+  },
+  "/api/share-links/youtube/{videoId}/captions": {
+   "get": {
+    "operationId": "ShareLinkController.getYouTubeCaptions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "videoId",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9_-]{11}$",
+       "type": "string",
+       "minLength": 1,
+       "description": "11-character YouTube video id",
+       "example": "QJNwK2uJyGs"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/YouTubeCaptionsResponse"
+        }
+       }
+      },
+      "description": "Parsed subtitle cues for a YouTube video"
+     }
+    },
+    "summary": "Fetch captions for a YouTube video",
+    "tags": [
+     "Share Links"
+    ],
+    "description": "Returns timestamped subtitle cues so the student player can render captions cleanly inside the cropped frame."
    }
   },
   "/api/share-links/quick": {

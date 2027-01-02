@@ -16,6 +16,7 @@ import {
   BadRequestError,
 } from 'routing-controllers';
 import {MongoDatabase} from '../MongoDatabase.js';
+import {strictModeEnabledExpr} from '../strictModeExpr.js';
 import {IQuestionBank} from '#root/shared/interfaces/quiz.js';
 import {
   ItemsGroup,
@@ -804,7 +805,8 @@ export class ItemRepository implements IItemRepository {
               group.items.filter(
                 item =>
                   !item.isHidden &&
-                  resolveStrictMode(item, section, module).enabled,
+                  resolveStrictMode(item, section, module, version.courseMode)
+                    .enabled,
               ).length,
           )
           .catch(err =>
@@ -1241,17 +1243,11 @@ export class ItemRepository implements IItemRepository {
               'itemGroup.items.isDeleted': {$ne: true},
               $expr: {
                 $ne: [
-                  {
-                    $ifNull: [
-                      '$itemGroup.items.strictModeEnabled',
-                      {
-                        $ifNull: [
-                          '$modules.sections.strictModeEnabled',
-                          {$ifNull: ['$modules.strictModeEnabled', true]},
-                        ],
-                      },
-                    ],
-                  },
+                  strictModeEnabledExpr({
+                    item: '$itemGroup.items.strictModeEnabled',
+                    section: '$modules.sections.strictModeEnabled',
+                    module: '$modules.strictModeEnabled',
+                  }),
                   false,
                 ],
               },

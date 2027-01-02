@@ -1,7 +1,7 @@
 import {calculateNewOrder} from '#courses/utils/calculateNewOrder.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {injectable, inject} from 'inversify';
-import {ObjectId, UpdateResult} from 'mongodb';
+import {ClientSession, ObjectId, UpdateResult} from 'mongodb';
 import {
   NotFoundError,
   InternalServerError,
@@ -22,6 +22,12 @@ import {USERS_TYPES} from '#root/modules/users/types.js';
 import {ProgressService} from '#root/modules/users/services/ProgressService.js';
 import { SETTING_TYPES } from '#root/modules/setting/types.js';
 import { CourseSettingService } from '#root/modules/setting/index.js';
+import {
+  applySetting,
+  assertEveryNodeHasAMode,
+  Availability,
+  availabilitySettings,
+} from '#courses/utils/modeAvailability.js';
 @injectable()
 export class SectionService extends BaseService {
   constructor(
@@ -377,6 +383,8 @@ export class SectionService extends BaseService {
       } else {
         section.studyModeEnabled = studyModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
       section.updatedAt = new Date();
       module.updatedAt = new Date();
       version.updatedAt = new Date();
@@ -421,6 +429,8 @@ export class SectionService extends BaseService {
       } else {
         section.strictModeEnabled = strictModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
       section.updatedAt = new Date();
       module.updatedAt = new Date();
       version.updatedAt = new Date();
@@ -454,6 +464,97 @@ export class SectionService extends BaseService {
 
       return updatedVersion;
     });
+  }
+
+  /**
+   * Sets both of this section's mode settings from one "Available in" value
+   * (design D2) in one transaction, after the at-least-one-mode check.
+   * Recomputes strict counts and progress when the strict setting changes.
+   */
+  async updateSectionAvailability(
+    versionId: string,
+    moduleId: string,
+    sectionId: string,
+    mode: Availability,
+  ) {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be modified.',
+        );
+      }
+      const version = await this.courseRepo.readVersion(versionId, session);
+      if (!version) throw new NotFoundError(`Version ${versionId} not found.`);
+      const module = version.modules.find(
+        m => m.moduleId?.toString() === moduleId,
+      );
+      if (!module) throw new NotFoundError(`Module ${moduleId} not found.`);
+      const section = module.sections.find(
+        s => s.sectionId?.toString() === sectionId,
+      );
+      if (!section) throw new NotFoundError(`Section ${sectionId} not found.`);
+
+      const before = {
+        studyModeEnabled: section.studyModeEnabled ?? null,
+        strictModeEnabled: section.strictModeEnabled ?? null,
+      };
+      const after = availabilitySettings(mode);
+      applySetting(section as any, 'studyModeEnabled', after.studyModeEnabled);
+      applySetting(
+        section as any,
+        'strictModeEnabled',
+        after.strictModeEnabled,
+      );
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
+      section.updatedAt = new Date();
+      module.updatedAt = new Date();
+      version.updatedAt = new Date();
+
+      let updatedVersion = await this.courseRepo.updateVersion(
+        versionId,
+        version,
+        session,
+      );
+      if (before.strictModeEnabled !== after.strictModeEnabled) {
+        updatedVersion = await this._recomputeStrict(version, session);
+      }
+      return {version: updatedVersion, before, after};
+    });
+  }
+
+  /** Strict item counts and every enrolled student's strict progress, after a strict-mode change. */
+  private async _recomputeStrict(
+    version: ICourseVersion,
+    session: ClientSession,
+  ) {
+    const versionId = version._id.toString();
+    const {totalItems, itemCounts} =
+      await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+    version.totalItems = totalItems;
+    version.itemCounts = itemCounts;
+    const updatedVersion = await this.courseRepo.updateVersion(
+      versionId,
+      version,
+      session,
+    );
+    const courseId = version.courseId.toString();
+    const enrollments = await this.enrollmentRepo.getByCourseVersion(
+      courseId,
+      versionId,
+      session,
+    );
+    await this.progressService.recomputeStrictEnrollmentProgress(
+      enrollments,
+      courseId,
+      versionId,
+      totalItems,
+      session,
+    );
+    return updatedVersion;
   }
 
   /**

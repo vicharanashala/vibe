@@ -15,13 +15,18 @@ import {
   NotFoundError,
 } from 'routing-controllers';
 import {
+  CourseMode,
   ContentLockSource,
   IResolvedContentLock,
+  IResolvedStrictMode,
   IResolvedStudyMode,
   ItemType,
   resolveContentLock,
-  resolveStudyMode,
+  resolveModes,
 } from '#root/shared/interfaces/models.js';
+import {StudyQuizResultRepository} from '#root/shared/database/providers/mongo/repositories/StudyQuizResultRepository.js';
+import {QUIZZES_TYPES} from '#root/modules/quizzes/types.js';
+import type {QuizRepository} from '#root/modules/quizzes/repositories/providers/mongodb/QuizRepository.js';
 
 /** A student's study progress for one course version (spec backend/study-progress). */
 export interface StudyProgress {
@@ -31,19 +36,40 @@ export interface StudyProgress {
   studiedItemIds: string[];
 }
 
-/** Lesson types that count towards study progress. */
+/** Lesson types that count towards study progress (quizzes through practice). */
 export const STUDY_PROGRESS_TYPES = new Set<string>([
+  ItemType.VIDEO,
+  ItemType.BLOG,
+  ItemType.QUIZ,
+]);
+
+/** Lesson types a study view can be recorded for; quizzes count through practice. */
+export const STUDY_VIEW_TYPES = new Set<string>([
   ItemType.VIDEO,
   ItemType.BLOG,
 ]);
 
+/** One quiz's study result, as returned to the student (spec backend/practice-quizzes). */
+export interface StudyQuizResultView {
+  quizId: string;
+  submissions: number;
+  /** Left out when the quiz doesn't show the score after submission. */
+  bestScore?: number;
+  latestScore?: number;
+  maxScore?: number;
+  firstPracticedAt: Date;
+  lastPracticedAt: Date;
+}
+
 type Node = {
   studyModeEnabled?: boolean | null;
+  strictModeEnabled?: boolean | null;
   isLocked?: boolean | null;
   isHidden?: boolean;
   isDeleted?: boolean;
 };
 type VersionLike = {
+  courseMode?: CourseMode | null;
   modules?: (Node & {
     moduleId?: unknown;
     sections?: (Node & {sectionId?: unknown; itemsGroupId?: unknown})[];
@@ -60,12 +86,15 @@ export interface LessonPlace {
   sectionId: string;
   type: string;
   studyMode: IResolvedStudyMode;
+  strictMode: IResolvedStrictMode;
   lock: IResolvedContentLock;
 }
 
 /**
  * Every visible lesson of a version with where it sits and its effective
- * study mode. Hidden or deleted modules, sections and items are skipped.
+ * study and strict modes (course mode first). Hidden or deleted modules,
+ * sections and items are skipped, and so are lessons in neither mode
+ * (legacy content saved before the at-least-one-mode rule).
  */
 export function lessonsOf(
   version: VersionLike | null | undefined,
@@ -79,12 +108,20 @@ export function lessonsOf(
       if (s.isHidden || s.isDeleted || !s.itemsGroupId) continue;
       for (const ref of byId.get(String(s.itemsGroupId))?.items ?? []) {
         if (ref.isHidden || ref.isDeleted) continue;
+        const {studyMode, strictMode} = resolveModes(
+          ref,
+          s,
+          m,
+          version?.courseMode,
+        );
+        if (!studyMode.allowed && !strictMode.enabled) continue;
         out.push({
           itemId: String(ref._id),
           moduleId: String(m.moduleId),
           sectionId: String(s.sectionId),
           type: String(ref.type),
-          studyMode: resolveStudyMode(ref, s, m),
+          studyMode,
+          strictMode,
           lock: resolveContentLock(ref, s, m),
         });
       }
@@ -93,20 +130,25 @@ export function lessonsOf(
   return out;
 }
 
-/** The lessons study progress counts: visible videos and articles where study mode is allowed. */
+/** The lessons study progress counts: visible videos, articles and quizzes where study mode is allowed. */
 export function eligibleLessons(lessons: LessonPlace[]): string[] {
   return lessons
     .filter(l => STUDY_PROGRESS_TYPES.has(l.type) && l.studyMode.allowed)
     .map(l => l.itemId);
 }
 
-/** covered = eligible ∩ (studied ∪ completed in strict mode). */
+/**
+ * covered = eligible ∩ (studied ∪ completed in strict mode ∪ practised).
+ * `completed` must be read without the strict-mode filter, so a strict
+ * completion still counts after the lesson leaves strict mode.
+ */
 export function computeStudyProgress(
   eligible: string[],
   studied: Iterable<string>,
   completed: Iterable<string>,
+  practised: Iterable<string> = [],
 ): StudyProgress {
-  const done = new Set([...studied, ...completed]);
+  const done = new Set([...studied, ...completed, ...practised]);
   const studiedItemIds = eligible.filter(id => done.has(id));
   const totalItems = eligible.length;
   return {
@@ -132,6 +174,10 @@ export class StudyProgressService {
     private readonly studyViewRepo: StudyViewRepository,
     @inject(USERS_TYPES.EnrollmentRepo)
     private readonly enrollmentRepo: EnrollmentRepository,
+    @inject(USERS_TYPES.StudyQuizResultRepo)
+    private readonly studyQuizResultRepo: StudyQuizResultRepository,
+    @inject(QUIZZES_TYPES.QuizRepo)
+    private readonly quizRepo: Pick<QuizRepository, 'getByIds'>,
   ) {}
 
   /** The caller's active enrollment in the course version (any cohort), or a 403. */
@@ -173,9 +219,10 @@ export class StudyProgressService {
         `Item ${lesson.itemId} not found in this course version`,
       );
     }
-    if (!STUDY_PROGRESS_TYPES.has(place.type)) {
+    // Quizzes count through practice attempts, not study views.
+    if (!STUDY_VIEW_TYPES.has(place.type)) {
       throw new BadRequestError(
-        'Only videos and articles count towards study progress',
+        'Only videos and articles can be recorded as studied',
       );
     }
     if (!place.studyMode.allowed) {
@@ -201,19 +248,68 @@ export class StudyProgressService {
     return {recorded: true};
   }
 
-  /** The caller's own study progress. */
+  /** The caller's own study progress, with their study quiz results. */
   async studyProgressFor(
     userId: string,
     courseId: string,
     versionId: string,
-  ): Promise<StudyProgress> {
+  ): Promise<StudyProgress & {quizResults: StudyQuizResultView[]}> {
     const enrollment = await this.activeEnrollment(userId, courseId, versionId);
-    return this.forUser(
-      courseId,
-      versionId,
+    const [progress, quizResults] = await Promise.all([
+      this.forUser(
+        courseId,
+        versionId,
+        userId,
+        enrollment.cohortId?.toString() ?? null,
+      ),
+      this.quizResultsOf(userId, versionId),
+    ]);
+    return {...progress, quizResults};
+  }
+
+  /** The caller's study quiz results in a course version. */
+  async studyQuizResultsFor(
+    userId: string,
+    courseId: string,
+    versionId: string,
+  ): Promise<StudyQuizResultView[]> {
+    await this.activeEnrollment(userId, courseId, versionId);
+    return this.quizResultsOf(userId, versionId);
+  }
+
+  /**
+   * A student's study quiz results, scores left out for quizzes that don't
+   * show the score after submission (design D6).
+   */
+  private async quizResultsOf(
+    userId: string,
+    versionId: string,
+  ): Promise<StudyQuizResultView[]> {
+    const rows = await this.studyQuizResultRepo.findForUsers(versionId, [
       userId,
-      enrollment.cohortId?.toString() ?? null,
+    ]);
+    if (rows.length === 0) return [];
+    const quizzes =
+      (await this.quizRepo.getByIds(rows.map(r => r.quizId.toString()))) ?? [];
+    const showsScore = new Map(
+      quizzes.map(q => [
+        String(q._id),
+        q.details?.showScoreAfterSubmission === true,
+      ]),
     );
+    return rows.map(r => ({
+      quizId: r.quizId.toString(),
+      submissions: r.submissions,
+      ...(showsScore.get(r.quizId.toString())
+        ? {
+            bestScore: r.bestScore,
+            latestScore: r.latestScore,
+            maxScore: r.maxScore,
+          }
+        : {}),
+      firstPracticedAt: r.firstPracticedAt,
+      lastPracticedAt: r.lastPracticedAt,
+    }));
   }
 
   /** All visible lessons of a version, from one version read and one ItemsGroup query. */
@@ -245,20 +341,34 @@ export class StudyProgressService {
     const studiedBy = new Map<string, string[]>();
     for (const v of views)
       studiedBy.set(v.userId, [...(studiedBy.get(v.userId) ?? []), v.itemId]);
+    const practisedBy = new Map<string, string[]>();
+    for (const r of await this.studyQuizResultRepo.findForUsers(
+      versionId,
+      users.map(u => u.userId),
+    )) {
+      if (!(r.submissions > 0)) continue;
+      const uid = r.userId.toString();
+      practisedBy.set(uid, [
+        ...(practisedBy.get(uid) ?? []),
+        r.quizId.toString(),
+      ]);
+    }
     await Promise.all(
       users.map(async u => {
-        const completed = await this.progressRepo.getCompletedItems(
-          u.userId,
-          courseId,
-          versionId,
-          u.cohortId ?? undefined,
-        );
+        const completed =
+          await this.progressRepo.getCompletedItemIdsIgnoringStrictMode(
+            u.userId,
+            courseId,
+            versionId,
+            u.cohortId ?? undefined,
+          );
         result.set(
           u.userId,
           computeStudyProgress(
             eligible,
             studiedBy.get(u.userId) ?? [],
             completed,
+            practisedBy.get(u.userId) ?? [],
           ),
         );
       }),

@@ -58,6 +58,13 @@ export interface ICourse {
 
 export type ID = string | ObjectId | null;
 export type courseVersionStatus = 'active' | 'archived';
+/**
+ * Which modes a course version is offered in. `strict` or `study` overrides
+ * every module, section and item mode setting (kept but ignored); missing
+ * reads as `both`.
+ */
+export type CourseMode = 'both' | 'strict' | 'study';
+export const COURSE_MODES: readonly CourseMode[] = ['both', 'strict', 'study'];
 export interface ICourseVersion {
   _id?: ID;
   courseId: ID;
@@ -66,6 +73,8 @@ export interface ICourseVersion {
   versionStatus?: courseVersionStatus;
   supportLink?: string;
   cohorts?: ID[];
+  // Absent/null reads as 'both' — see resolveStudyMode/resolveStrictMode.
+  courseMode?: CourseMode | null;
   modules: IModule[];
   totalItems?: number;
   itemCounts?: {
@@ -411,7 +420,12 @@ export function resolveProctoringDetectors(
 }
 
 /** Which level of the course an item's effective study-mode value came from. */
-export type StudyModeSource = 'item' | 'section' | 'module' | 'default';
+export type StudyModeSource =
+  | 'item'
+  | 'section'
+  | 'module'
+  | 'course'
+  | 'default';
 
 export interface IResolvedStudyMode {
   allowed: boolean;
@@ -423,11 +437,13 @@ type StudyModeNode = {studyModeEnabled?: boolean | null} | undefined | null;
 /**
  * Resolve whether study mode is allowed for an item, given the item's own
  * setting (stored on its ItemsGroup ref, like isHidden), its section's and
- * its module's.
+ * its module's, and the course version's course mode.
  *
- * Most specific wins: item > section > module. With nothing set anywhere,
- * study mode is allowed (`source: 'default'`), so every course created before
- * this setting existed stays fully open to study mode.
+ * A course mode of `strict` or `study` wins over everything (`source:
+ * 'course'`). Otherwise the most specific level wins: item > section >
+ * module. With nothing set anywhere, study mode is allowed (`source:
+ * 'default'`), so every course created before this setting existed stays
+ * fully open to study mode.
  *
  * Uses `!= null` for the same reason as resolveProctoringDetectors: a field
  * that was never set reads back from MongoDB as `null`.
@@ -436,7 +452,10 @@ export function resolveStudyMode(
   item: StudyModeNode,
   section: StudyModeNode,
   courseModule: StudyModeNode,
+  courseMode?: CourseMode | null,
 ): IResolvedStudyMode {
+  if (courseMode === 'strict') return {allowed: false, source: 'course'};
+  if (courseMode === 'study') return {allowed: true, source: 'course'};
   if (item?.studyModeEnabled != null) {
     return {allowed: item.studyModeEnabled, source: 'item'};
   }
@@ -449,7 +468,12 @@ export function resolveStudyMode(
   return {allowed: true, source: 'default'};
 }
 
-export type StrictModeSource = 'item' | 'section' | 'module' | 'default';
+export type StrictModeSource =
+  | 'item'
+  | 'section'
+  | 'module'
+  | 'course'
+  | 'default';
 
 export interface IResolvedStrictMode {
   enabled: boolean;
@@ -461,17 +485,22 @@ type StrictModeNode = {strictModeEnabled?: boolean | null} | undefined | null;
 /**
  * Resolve whether an item is included in strict mode (and its progress),
  * given the item's own setting (stored on its ItemsGroup ref, like isHidden),
- * its section's and its module's.
+ * its section's and its module's, and the course version's course mode.
  *
- * Most specific wins: item > section > module. With nothing set anywhere,
- * strict mode is enabled (`source: 'default'`), preserving existing behavior
- * unless the instructor explicitly removes an item/section/module from strict mode.
+ * A course mode of `strict` or `study` wins over everything (`source:
+ * 'course'`). Otherwise the most specific level wins: item > section >
+ * module. With nothing set anywhere, strict mode is enabled (`source:
+ * 'default'`), preserving existing behavior unless the instructor explicitly
+ * removes an item/section/module from strict mode.
  */
 export function resolveStrictMode(
   item: StrictModeNode,
   section: StrictModeNode,
   courseModule: StrictModeNode,
+  courseMode?: CourseMode | null,
 ): IResolvedStrictMode {
+  if (courseMode === 'strict') return {enabled: true, source: 'course'};
+  if (courseMode === 'study') return {enabled: false, source: 'course'};
   if (item?.strictModeEnabled != null) {
     return {enabled: item.strictModeEnabled, source: 'item'};
   }
@@ -482,6 +511,26 @@ export function resolveStrictMode(
     return {enabled: courseModule.strictModeEnabled, source: 'module'};
   }
   return {enabled: true, source: 'default'};
+}
+
+export interface IResolvedModes {
+  studyMode: IResolvedStudyMode;
+  strictMode: IResolvedStrictMode;
+}
+
+type ModeNode = StudyModeNode & StrictModeNode;
+
+/** Resolve both modes for an item at once (see the two resolvers above). */
+export function resolveModes(
+  item: ModeNode,
+  section: ModeNode,
+  courseModule: ModeNode,
+  courseMode?: CourseMode | null,
+): IResolvedModes {
+  return {
+    studyMode: resolveStudyMode(item, section, courseModule, courseMode),
+    strictMode: resolveStrictMode(item, section, courseModule, courseMode),
+  };
 }
 
 export type ContentLockSource = 'item' | 'section' | 'module' | 'default';
