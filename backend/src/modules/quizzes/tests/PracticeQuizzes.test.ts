@@ -530,7 +530,13 @@ describe('Practice quizzes', () => {
       await seedCourse();
       const video = await addVideo();
       const quiz = await addQuiz();
-      const {token} = await enroll();
+      const {token, userId} = await enroll();
+      // The student has finished the video and is now on the quiz.
+      await (
+        await db.getCollection('progress')
+      ).updateOne({userId: new ObjectId(userId)} as any, {
+        $set: {currentItem: new ObjectId(quiz)},
+      });
       const peers = await db.getCollection('studentSegmentQuestions');
       const {insertedId} = await peers.insertOne({
         segmentId: new ObjectId(video),

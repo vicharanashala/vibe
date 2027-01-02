@@ -416,6 +416,18 @@ class AttemptService extends BaseService {
       quizId,
       cohortId,
     );
+    // A quiz the student has already attempted stays open for another try.
+    const earlierAttempts = await this.attemptRepository.countUserAttempts(
+      quizId,
+      userId.toString(),
+    );
+    if (!earlierAttempts) {
+      await this.progressService.assertQuizInReach(
+        userId.toString(),
+        quizId,
+        cohortId,
+      );
+    }
 
     return this._withTransaction(async session => {
 
@@ -555,6 +567,12 @@ class AttemptService extends BaseService {
     const quiz = await this.quizRepository.getById(quizId);
     if (!quiz) {
       throw new NotFoundError(`Quiz with ID ${quizId} not found`);
+    }
+
+    // Progress is recorded in the course sent with the request, so the quiz has
+    // to be part of it.
+    if (courseVersionId) {
+      await this._assertQuizInCourseVersion(quizId, courseVersionId, courseId);
     }
 
     // 2. Check existing submission (idempotency)
@@ -730,6 +748,30 @@ class AttemptService extends BaseService {
     /* -------------------- RETURN BASED ON QUIZ SETTINGS -------------------- */
 
     return this._buildGradingResult(quiz, gradingResult);
+  }
+
+  private async _assertQuizInCourseVersion(
+    quizId: string,
+    courseVersionId: string,
+    courseId?: string,
+  ): Promise<void> {
+    const [group, version] = await Promise.all([
+      this.itemRepo.findItemsGroupByItemId(quizId),
+      this.courseRepo.readVersion(courseVersionId),
+    ]);
+    const inVersion =
+      !!group?._id &&
+      version?.modules?.some(m =>
+        m.sections?.some(
+          s => s.itemsGroupId?.toString() === group._id.toString(),
+        ),
+      );
+    if (
+      !inVersion ||
+      (courseId && version.courseId?.toString() !== courseId.toString())
+    ) {
+      throw new BadRequestError('This quiz does not belong to this course');
+    }
   }
 
   /**

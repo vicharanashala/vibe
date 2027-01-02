@@ -377,12 +377,26 @@ describe('Crowd-question peer-validation E2E', async () => {
       // 10 enrolled students -> gate threshold = ceil(10 * 0.5) = 5.
       const author = await makeTestUser('author');
       await enroll(author.user._id, courseId, versionId, 'STUDENT');
-      await seedProgress(author.user._id, courseId, versionId, moduleId, sectionId, videoItemId);
+      await seedProgress(
+        author.user._id,
+        courseId,
+        versionId,
+        moduleId,
+        sectionId,
+        quizId,
+      );
       const responders: {user: any; token: string}[] = [];
       for (let i = 0; i < 9; i++) {
         const s = await makeTestUser(`responder${i}`);
         await enroll(s.user._id, courseId, versionId, 'STUDENT');
-        await seedProgress(s.user._id, courseId, versionId, moduleId, sectionId, videoItemId);
+        await seedProgress(
+          s.user._id,
+          courseId,
+          versionId,
+          moduleId,
+          sectionId,
+          quizId,
+        );
         responders.push(s);
       }
 
