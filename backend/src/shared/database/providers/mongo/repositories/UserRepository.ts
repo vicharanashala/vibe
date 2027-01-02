@@ -247,6 +247,21 @@ export class UserRepository implements IUserRepository {
     );
   }
 
+  async addFaceReference(
+    userId: string,
+    profileImage: string,
+    faceEmbedding: number[],
+  ): Promise<boolean> {
+    await this.init();
+    // Checked and saved in one step, so two requests at once can't both save.
+    // A usable embedding has 128 numbers; anything shorter doesn't count as one.
+    const {matchedCount} = await this.usersCollection.updateOne(
+      {_id: new ObjectId(userId), 'faceEmbedding.127': {$exists: false}},
+      {$set: {profileImage, faceEmbedding}},
+    );
+    return matchedCount === 1;
+  }
+
   async getUsersByIds(ids: string[]): Promise<IUser[]> {
     await this.init();
     const objectIds = ids.map(id => new ObjectId(id));

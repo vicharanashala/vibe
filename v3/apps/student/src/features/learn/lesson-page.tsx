@@ -34,10 +34,8 @@ import { toast } from 'sonner';
 
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogMedia,
   AlertDialogTitle,
@@ -631,9 +629,6 @@ function useProctoring(
     FACE_RECOGNITION:
       needsFaceRecognition && recognitionStatus === 'mismatched',
   };
-  const [retakingReference, setRetakingReference] = useState(false);
-  // Leaving the lesson drops a half-done retake, as the session outlives it.
-  useEffect(() => () => setRetakingReference(false), [openItemId]);
 
   useEffect(() => {
     if (!needsRightClickBlock) return;
@@ -668,16 +663,14 @@ function useProctoring(
   }, [isSpeaking, needsVoice]);
 
   // Face recognition needs a saved reference before it can run at all.
-  const needsEnrollment =
+  const showEnrollment =
     needsFaceRecognition &&
     faceReference.isSuccess &&
     !faceReference.data.faceEmbedding;
-  const showEnrollment = needsEnrollment || retakingReference;
 
   let blockNotice: {
     title: string;
     message: string;
-    showRetake?: boolean;
   } | null = null;
   if (needsFaceCount && faceCount !== null && faceCount !== 1) {
     blockNotice =
@@ -702,8 +695,7 @@ function useProctoring(
         ? {
             title: 'Face doesn’t match',
             message:
-              'We couldn’t confirm this is you. Make sure you’re well-lit and facing the camera, or add a new reference photo.',
-            showRetake: true,
+              'We couldn’t confirm this is you. Make sure you’re well-lit and facing the camera. If it keeps happening, ask your instructor to reset your reference photo.',
           }
         : {
             title: 'Checking it’s you…',
@@ -801,10 +793,7 @@ function useProctoring(
               stream={camera.stream}
               courseId={courseId}
               versionId={versionId}
-              onDone={() => {
-                setRetakingReference(false);
-                void faceReference.refetch();
-              }}
+              onDone={() => void faceReference.refetch()}
             />
           </DialogContent>
         </Dialog>
@@ -814,14 +803,6 @@ function useProctoring(
           title={blockNotice.title}
           message={blockNotice.message}
           stream={camera.stream}
-          action={
-            blockNotice.showRetake
-              ? {
-                  label: 'Add a new reference photo',
-                  onClick: () => setRetakingReference(true),
-                }
-              : undefined
-          }
         />
       )}
     </>
@@ -834,12 +815,10 @@ function useProctoring(
 function BlockingNotice({
   title,
   message,
-  action,
   stream,
 }: {
   title: string;
   message: string;
-  action?: { label: string; onClick: () => void };
   /** Shown as a clear live preview, so the student can see and fix how they appear. */
   stream?: MediaStream | null;
 }) {
@@ -854,13 +833,6 @@ function BlockingNotice({
           <AlertDialogDescription>{message}</AlertDialogDescription>
         </AlertDialogHeader>
         <CameraPreview stream={stream ?? null} />
-        {action && (
-          <AlertDialogFooter>
-            <AlertDialogAction variant="outline" onClick={action.onClick}>
-              {action.label}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        )}
       </AlertDialogContent>
     </AlertDialog>
   );

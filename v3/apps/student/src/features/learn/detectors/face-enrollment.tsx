@@ -109,7 +109,7 @@ export function FaceEnrollment({
       <h1 className="font-aleo text-2xl tracking-tight">Add a reference photo</h1>
       <p className="mt-2 text-sm text-muted-foreground">
         This lesson checks that it’s really you on camera. We need one clear photo on file first — it stays on your account and is
-        only compared locally in your browser, never uploaded anywhere else.
+        only compared locally in your browser, never uploaded anywhere else. Once saved, only your course team can reset it.
       </p>
 
       {captured ? (

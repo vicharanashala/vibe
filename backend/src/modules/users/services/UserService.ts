@@ -64,17 +64,40 @@ export class UserService extends BaseService {
   });
   }
 
-  async updateFaceReference(
+  /**
+   * Saves a user's own reference face. Only the first one: proctoring compares
+   * the camera with it, so replacing it needs a reset by course staff.
+   */
+  async addFaceReference(
     userId: string,
-    profileImage: string | null,
-    faceEmbedding: number[] | null,
+    profileImage: string,
+    faceEmbedding: number[],
   ): Promise<void> {
-    return this._withTransaction(async (session) => {
+    const added = await this.userRepo.addFaceReference(
+      userId,
+      profileImage,
+      faceEmbedding,
+    );
+    if (!added) {
+      throw new HttpError(
+        409,
+        'You already have a reference photo. To replace it, ask your instructor to reset it.',
+      );
+    }
+  }
+
+  /** Clears a user's reference face, so they can save a new one. */
+  async resetFaceReference(userId: string): Promise<void> {
+    return this._withTransaction(async session => {
       const user = await this.userRepo.findById(userId);
       if (!user) {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
-      await this.userRepo.edit(userId, { profileImage, faceEmbedding }, session);
+      await this.userRepo.edit(
+        userId,
+        {profileImage: null, faceEmbedding: null},
+        session,
+      );
     });
   }
 

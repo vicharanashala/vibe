@@ -88,6 +88,16 @@ export interface IUserRepository {
   ): Promise<void>;
 
   /**
+   * Saves a user's reference face, unless they already have one.
+   * @returns Whether it was saved.
+   */
+  addFaceReference(
+    userId: string,
+    profileImage: string,
+    faceEmbedding: number[],
+  ): Promise<boolean>;
+
+  /**
    * Finds multiple users by their IDs.
    * @param ids - Array of user IDs to find.
    * @returns A promise that resolves to an array of users.
