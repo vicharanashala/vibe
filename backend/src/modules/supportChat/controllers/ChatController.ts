@@ -24,6 +24,8 @@ import {
   RateQuestionBody,
   SupportQuestionPathParams,
 } from '../classes/validators/SupportChatValidators.js';
+import {Ability} from '#root/shared/functions/AbilityDecorator.js';
+import {getSupportChatAbility} from '../abilities/supportChatAbilities.js';
 
 // The app mounts routing-controllers with routePrefix '/api', so the prefix is
 // omitted here — declaring it would serve the routes at /api/api/support/chat.
@@ -37,8 +39,33 @@ export class ChatController {
   async sendMessage(
     @CurrentUser() user: any,
     @Body() messageRequest: ChatMessageBody,
-    @QueryParams() query: ChatMessageQuery
+    @QueryParams() query: ChatMessageQuery,
+    @Ability(getSupportChatAbility) { user: authenticatedUser }: {user: any},
   ): Promise<ChatMessageResponse> {
+    if (authenticatedUser?.globalRole !== 'admin') {
+      if (query.courseId) {
+        const enrollment = authenticatedUser?.enrollments?.find(
+          (entry: any) =>
+            entry.role === 'STUDENT' &&
+            entry.courseId?.toString() === query.courseId &&
+            (!query.courseVersionId || entry.versionId?.toString() === query.courseVersionId),
+        );
+        if (!enrollment) {
+          throw new ForbiddenError('You are not enrolled in the requested course or course version');
+        }
+        if (
+          query.cohortId &&
+          enrollment.cohortIds !== null &&
+          Array.isArray(enrollment.cohortIds) &&
+          !enrollment.cohortIds.includes(query.cohortId)
+        ) {
+          throw new ForbiddenError('You are not assigned to the requested cohort');
+        }
+      } else if (query.courseVersionId || query.cohortId) {
+        throw new ForbiddenError('Course context is incomplete');
+      }
+    }
+
     const userId = new ObjectId(user.id);
     const courseId = query.courseId ? new ObjectId(query.courseId) : undefined;
     const courseVersionId = query.courseVersionId ? new ObjectId(query.courseVersionId) : undefined;

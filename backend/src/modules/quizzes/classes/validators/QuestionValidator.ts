@@ -10,7 +10,7 @@ import {
   INATSolution,
   IDESSolution,
 } from '#shared/interfaces/quiz.js';
-import {Type} from 'class-transformer';
+import {Transform, Type} from 'class-transformer';
 import {
   IsNotEmpty,
   IsString,
@@ -27,11 +27,13 @@ import {
   Max,
   Min,
   Length,
+  ArrayUnique,
 } from 'class-validator';
 import {ObjectId} from 'mongodb';
 import {NATQuestion} from '../transformers/Question.js';
 import {JSONSchema} from 'class-validator-jsonschema';
 import {Priority} from '#shared/interfaces/quiz.js';
+import {normalizeConcepts} from '../../utils/functions/normalizeConcepts.js';
 
 class QuestionParameter implements IQuestionParameter {
   @IsNotEmpty()
@@ -144,7 +146,10 @@ class Question implements Partial<IQuestion> {
 
   @IsOptional()
   @IsArray()
+  @Transform(({value}) => normalizeConcepts(value), {toClassOnly: true})
   @IsString({each: true})
+  @IsNotEmpty({each: true})
+  @ArrayUnique()
   @JSONSchema({
     description: 'Concepts assessed by this question',
     type: 'array',

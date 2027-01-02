@@ -568,6 +568,23 @@ class AttemptService extends BaseService {
       cohortId
     );
     if (existingSubmission) {
+      if (
+        existingSubmission.gradingResult &&
+        courseId &&
+        courseVersionId &&
+        this.learningGapAnalyzerService
+      ) {
+        try {
+          await this.learningGapAnalyzerService.processQuizAttempt(
+            attemptId,
+            quizId,
+            courseId,
+            courseVersionId,
+          );
+        } catch (error) {
+          console.error('Failed to reconcile concept mastery on repeated submission:', error);
+        }
+      }
       return existingSubmission.gradingResult
         ? this._buildGradingResult(quiz, existingSubmission.gradingResult)
         : null;

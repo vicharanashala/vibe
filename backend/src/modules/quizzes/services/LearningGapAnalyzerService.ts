@@ -7,6 +7,7 @@ import {SubmissionRepository} from '#quizzes/repositories/providers/mongodb/Subm
 import {ICourseRepository} from '#shared/database/interfaces/ICourseRepository.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {IUserConceptMastery} from '#shared/interfaces/quiz.js';
+import {normalizeConcepts} from '#quizzes/utils/functions/normalizeConcepts.js';
 export interface ILearningGapReport {
   overallAccuracy: number;
   weakConcepts: IUserConceptMastery[];
@@ -57,41 +58,56 @@ class LearningGapAnalyzerService {
 
     const submission = await this.submissionRepo.get(quizId, attempt.userId.toString(), attemptId);
     if (!submission || !submission.gradingResult || !submission.gradingResult.overallFeedback) return;
+    if (!submission._id) return;
+
+    const claimed = await this.submissionRepo.claimConceptMastery(submission._id.toString());
+    if (!claimed) return;
 
     const conceptStats: Record<string, {attempted: number; correct: number}> = {};
 
-    for (const feedback of submission.gradingResult.overallFeedback) {
-      if (!feedback.questionId) continue;
-      const question = await this.questionRepo.getById(feedback.questionId.toString());
-      if (!question || !question.concepts || question.concepts.length === 0) continue;
-
-      const points = question.points ?? 0;
-      const score = feedback.score ?? 0;
-      const correctness =
-        feedback.status === 'CORRECT'
-          ? 1
-          : points > 0
-            ? Math.min(Math.max(score / points, 0), 1)
-            : 0;
-
-      for (const concept of question.concepts) {
-        if (!conceptStats[concept]) {
-          conceptStats[concept] = {attempted: 0, correct: 0};
+    try {
+      for (const feedback of submission.gradingResult.overallFeedback) {
+        if (!feedback.questionId) continue;
+        let concepts = normalizeConcepts(feedback.concepts);
+        let question = null;
+        if (concepts.length === 0) {
+          question = await this.questionRepo.getById(feedback.questionId.toString());
+          concepts = normalizeConcepts(question?.concepts);
         }
-        conceptStats[concept].attempted += 1;
-        conceptStats[concept].correct += correctness;
-      }
-    }
+        if (concepts.length === 0) continue;
 
-    for (const [concept, stats] of Object.entries(conceptStats)) {
-      await this.conceptMasteryRepo.upsertMastery(
-        attempt.userId.toString(),
-        courseId,
-        courseVersionId,
-        concept,
-        stats.attempted,
-        stats.correct,
-      );
+        const points = feedback.points ?? question?.points ?? 0;
+        const score = feedback.score ?? 0;
+        const correctness =
+          feedback.status === 'CORRECT'
+            ? 1
+            : points > 0
+              ? Math.min(Math.max(score / points, 0), 1)
+              : 0;
+
+        for (const concept of concepts) {
+          if (!conceptStats[concept]) {
+            conceptStats[concept] = {attempted: 0, correct: 0};
+          }
+          conceptStats[concept].attempted += 1;
+          conceptStats[concept].correct += correctness;
+        }
+      }
+
+      for (const [concept, stats] of Object.entries(conceptStats)) {
+        await this.conceptMasteryRepo.upsertMastery(
+          attempt.userId.toString(),
+          courseId,
+          courseVersionId,
+          concept,
+          stats.attempted,
+          stats.correct,
+        );
+      }
+      await this.submissionRepo.completeConceptMastery(submission._id.toString());
+    } catch (error) {
+      await this.submissionRepo.resetConceptMasteryClaim(submission._id.toString());
+      throw error;
     }
   }
 

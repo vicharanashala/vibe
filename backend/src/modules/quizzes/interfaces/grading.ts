@@ -127,6 +127,8 @@ interface IQuestionAnswerFeedback {
   status: 'CORRECT' | 'INCORRECT' | 'PARTIAL';
   score: number;
   answerFeedback?: string; // Optional feedback for the answer
+  concepts?: string[];
+  points?: number;
 }
 interface IUserInfo {
   _id: string;
@@ -142,6 +144,9 @@ interface ISubmission {
   submittedAt: Date;
   gradingResult?: IGradingResult; // Result of the grading process
   cohortId?: ID;
+  conceptMasteryStatus?: 'PENDING' | 'PROCESSING' | 'PROCESSED';
+  conceptMasteryProcessedAt?: Date;
+  conceptMasteryProcessingStartedAt?: Date;
 }
 interface ISubmissionWithUser extends Omit<ISubmission, 'userId'> {
   userId: IUserInfo;

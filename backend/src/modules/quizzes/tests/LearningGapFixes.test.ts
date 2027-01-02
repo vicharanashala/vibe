@@ -5,8 +5,14 @@ import {LearningGapAnalyzerService} from '../services/LearningGapAnalyzerService
 import {QuestionService} from '../services/QuestionService.js';
 import {Question} from '../classes/validators/QuestionValidator.js';
 import {ConceptMasteryRepository} from '../repositories/providers/mongodb/ConceptMasteryRepository.js';
+import {normalizeConcepts} from '../utils/functions/normalizeConcepts.js';
 
 describe('Learning gap fixes', () => {
+  it('normalizes and de-duplicates concept tags', () => {
+    expect(normalizeConcepts([' Binary search ', '', 'binary search', 'Recursion', '  ']))
+      .toEqual(['Binary search', 'Recursion']);
+  });
+
   it('uses atomic increments when updating concept mastery totals', async () => {
     const updateOne = vi.fn().mockResolvedValue({acknowledged: true});
     const collection = {
@@ -104,6 +110,64 @@ describe('Learning gap fixes', () => {
     );
   });
 
+  it('uses submission-time concepts instead of edited question concepts', async () => {
+    const upsertMastery = vi.fn();
+    const attemptRepo = {
+      getById: vi.fn().mockResolvedValue({
+        userId: '507f1f77bcf86cd799439011',
+      }),
+    };
+    const questionRepo = {
+      getById: vi.fn().mockResolvedValue({
+        concepts: ['Edited concept'],
+        points: 10,
+      }),
+    };
+    const submissionRepo = {
+      get: vi.fn().mockResolvedValue({
+        _id: '507f1f77bcf86cd799439017',
+        gradingResult: {
+          overallFeedback: [
+            {
+              questionId: '507f1f77bcf86cd799439012',
+              concepts: ['Submission concept'],
+              points: 10,
+              status: 'CORRECT',
+              score: 10,
+            },
+          ],
+        },
+      }),
+      claimConceptMastery: vi.fn().mockResolvedValue(true),
+      completeConceptMastery: vi.fn().mockResolvedValue(undefined),
+      resetConceptMasteryClaim: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const service = new LearningGapAnalyzerService(
+      attemptRepo as any,
+      questionRepo as any,
+      submissionRepo as any,
+      {upsertMastery} as any,
+      {} as any,
+    );
+
+    await service.processQuizAttempt(
+      '507f1f77bcf86cd799439013',
+      '507f1f77bcf86cd799439014',
+      '507f1f77bcf86cd799439015',
+      '507f1f77bcf86cd799439016',
+    );
+
+    expect(upsertMastery).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439011',
+      '507f1f77bcf86cd799439015',
+      '507f1f77bcf86cd799439016',
+      'Submission concept',
+      1,
+      1,
+    );
+  });
+
   it('stores partial score proportionally for concept mastery', async () => {
     const upsertMastery = vi.fn();
     const attemptRepo = {
@@ -119,6 +183,7 @@ describe('Learning gap fixes', () => {
     };
     const submissionRepo = {
       get: vi.fn().mockResolvedValue({
+        _id: '507f1f77bcf86cd799439017',
         gradingResult: {
           overallFeedback: [
             {
@@ -129,6 +194,9 @@ describe('Learning gap fixes', () => {
           ],
         },
       }),
+      claimConceptMastery: vi.fn().mockResolvedValue(true),
+      completeConceptMastery: vi.fn().mockResolvedValue(undefined),
+      resetConceptMasteryClaim: vi.fn().mockResolvedValue(undefined),
     };
     const masteryRepo = {upsertMastery};
 
