@@ -4,8 +4,47 @@ import {validate} from 'class-validator';
 import {LearningGapAnalyzerService} from '../services/LearningGapAnalyzerService.js';
 import {QuestionService} from '../services/QuestionService.js';
 import {Question} from '../classes/validators/QuestionValidator.js';
+import {ConceptMasteryRepository} from '../repositories/providers/mongodb/ConceptMasteryRepository.js';
 
 describe('Learning gap fixes', () => {
+  it('uses atomic increments when updating concept mastery totals', async () => {
+    const updateOne = vi.fn().mockResolvedValue({acknowledged: true});
+    const collection = {
+      createIndex: vi.fn().mockResolvedValue('index'),
+      updateOne,
+    };
+    const database = {
+      getCollection: vi.fn().mockResolvedValue(collection),
+    };
+    const repository = new ConceptMasteryRepository(database as any);
+
+    await repository.upsertMastery(
+      '507f1f77bcf86cd799439011',
+      '507f1f77bcf86cd799439012',
+      '507f1f77bcf86cd799439013',
+      'Binary search',
+      2,
+      1,
+    );
+
+    expect(updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({concept: 'Binary search'}),
+      expect.arrayContaining([
+        expect.objectContaining({
+          $set: expect.objectContaining({
+            totalAttempted: expect.objectContaining({
+              $add: expect.arrayContaining([2]),
+            }),
+            totalCorrect: expect.objectContaining({
+              $add: expect.arrayContaining([1]),
+            }),
+          }),
+        }),
+      ]),
+      {upsert: true},
+    );
+  });
+
   it('allows a question to save with no concepts', async () => {
     const question = plainToInstance(Question, {
       text: 'What is binary search?',

@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, BookOpen, Target, GraduationCap, Activity } from "lucide-react";
 import { useAuthStore } from "@/store/auth-store";
 import { useUserEnrollments, useUserEnrollmentsDetails, useUserEnrollmentStats } from "@/hooks/hooks";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatCard } from "@/components/ui/StatCard";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { bufferToHex } from "@/utils/helpers";
@@ -23,6 +24,7 @@ import { RecommendationCard } from "@/components/dashboard/RecommendationCard";
 export default function LearningAnalytics() {
   const { token } = useAuthStore();
   const enabled = !!token;
+  const [selectedEnrollmentIndex, setSelectedEnrollmentIndex] = useState(0);
 
   // Details has rich per-type + quiz counts; plain enrollments reliably carries
   // lesson totals. We use details as the source and backfill lessons from
@@ -69,11 +71,14 @@ export default function LearningAnalytics() {
   const completedItems = summedTotal > 0 ? summedCompleted : (stats?.completedItems ?? 0);
   const totalItems = summedTotal > 0 ? summedTotal : (stats?.totalItems ?? 0);
   const activeCourses = courses.filter((c: any) => c.progress < 100).length;
-  const selectedEnrollment = ((detailsData as any)?.enrollments || []).find((e: any) => {
-    const courseId = bufferToHex(e.courseId as string);
-    const versionId = bufferToHex(e.courseVersionId as string);
-    return !!courseId && !!versionId;
-  });
+  const enrollmentEntries = ((detailsData as any)?.enrollments || []) as any[];
+  useEffect(() => {
+    if (selectedEnrollmentIndex >= enrollmentEntries.length) {
+      setSelectedEnrollmentIndex(0);
+    }
+  }, [enrollmentEntries.length, selectedEnrollmentIndex]);
+
+  const selectedEnrollment = enrollmentEntries[selectedEnrollmentIndex] || enrollmentEntries[0];
   const conceptCourseId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseId as string) : "";
   const conceptVersionId = selectedEnrollment ? bufferToHex(selectedEnrollment.courseVersionId as string) : "";
 
@@ -117,6 +122,30 @@ export default function LearningAnalytics() {
 
           {/* Per-course breakdown */}
           <CourseBreakdownTable courses={courses} />
+
+          {enrollmentEntries.length > 1 && (
+            <div className="flex items-center justify-between rounded-lg border px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-foreground">Concept analytics course</p>
+                <p className="text-xs text-muted-foreground">Choose which enrolled course to analyze</p>
+              </div>
+              <Select
+                value={String(selectedEnrollmentIndex)}
+                onValueChange={(value) => setSelectedEnrollmentIndex(Number(value))}
+              >
+                <SelectTrigger className="w-[260px]" aria-label="Concept analytics course">
+                  <SelectValue placeholder="Select a course" />
+                </SelectTrigger>
+                <SelectContent>
+                  {enrollmentEntries.map((entry: any, index: number) => (
+                    <SelectItem key={`${bufferToHex(entry.courseId as string)}-${index}`} value={String(index)}>
+                      {entry.course?.name || `Course ${index + 1}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {conceptCourseId && conceptVersionId && (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

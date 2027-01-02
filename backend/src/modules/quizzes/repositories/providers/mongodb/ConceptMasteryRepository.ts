@@ -43,17 +43,6 @@ class ConceptMasteryRepository {
     const cId = new ObjectId(courseId.toString());
     const cvId = new ObjectId(courseVersionId.toString());
 
-    const existing = await this.collection.findOne({
-      userId: uId,
-      courseId: cId,
-      courseVersionId: cvId,
-      concept,
-    });
-
-    const newAttempted = (existing?.totalAttempted ?? 0) + attemptedCount;
-    const newCorrect = (existing?.totalCorrect ?? 0) + correctCount;
-    const accuracy = newAttempted > 0 ? Math.round((newCorrect / newAttempted) * 100) : 0;
-
     await this.collection.updateOne(
       {
         userId: uId,
@@ -61,15 +50,43 @@ class ConceptMasteryRepository {
         courseVersionId: cvId,
         concept,
       },
-      {
-        $set: {
-          totalAttempted: newAttempted,
-          totalCorrect: newCorrect,
-          accuracyPercentage: accuracy,
-          lastAssessedAt: new Date(),
-          updatedAt: new Date(),
+      [
+        {
+          $set: {
+            totalAttempted: {
+              $add: [{$ifNull: ['$totalAttempted', 0]}, attemptedCount],
+            },
+            totalCorrect: {
+              $add: [{$ifNull: ['$totalCorrect', 0]}, correctCount],
+            },
+            lastAssessedAt: new Date(),
+            updatedAt: new Date(),
+          },
         },
-      },
+        {
+          $set: {
+            accuracyPercentage: {
+              $cond: [
+                {$gt: ['$totalAttempted', 0]},
+                {
+                  $round: [
+                    {
+                      $multiply: [
+                        {
+                          $divide: ['$totalCorrect', '$totalAttempted'],
+                        },
+                        100,
+                      ],
+                    },
+                    0,
+                  ],
+                },
+                0,
+              ],
+            },
+          },
+        },
+      ],
       {upsert: true},
     );
   }
