@@ -2,7 +2,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderApp } from '@/test/render-app';
-import { api, fixtures, ok, resetSession, signInStudent } from '@/test/session';
+import { queryClient } from '@/lib/query-client';
+import { api, fixtures, ok, PRACTICE_ID, resetSession, signInStudent } from '@/test/session';
 
 import { toAnswers, toId, type QuizQuestion } from './quiz-api';
 
@@ -103,6 +104,58 @@ describe('green-track quiz', () => {
     await waitFor(() => expect(router.state.location.pathname.endsWith('/after-quiz')).toBe(true));
   });
 
+  it('continues in course order after retaking a passed quiz', async () => {
+    const list = (id: string, order: string) => ({ _id: id, type: 'BLOG', name: id, order, isCompleted: true });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === ITEM) return ok({ item: { ...fixtures.itemQuiz.item, isAlreadyWatched: true } });
+      if (p === CURRENT) return ok({ ...quizPath, item: { id: 'last', name: 'Last', type: 'BLOG' } });
+      if (p.endsWith('/sections/{sectionId}/items')) return ok([list('quiz-item', '1'), list('after-quiz', '2'), list('last', '3')]);
+      return get(p, ...rest);
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+    await screen.findByRole('heading', { name: 'Quiz passed' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(router.state.location.pathname.endsWith('/after-quiz')).toBe(true));
+  });
+
+  it('goes to the course page after passing the last quiz', async () => {
+    const list = (id: string, order: string) => ({ _id: id, type: 'BLOG', name: id, order, isCompleted: true });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) => {
+      if (p === ITEM) return ok({ item: { ...fixtures.itemQuiz.item, isAlreadyWatched: false } });
+      // Finishing the course puts the saved place back on the first lesson.
+      if (p === CURRENT && api.POST.mock.calls.some(([path]) => path === SUBMIT)) return ok({ ...quizPath, item: { id: 'first', name: 'First', type: 'BLOG' } });
+      if (p.endsWith('/sections/{sectionId}/items')) {
+        const { sectionId } = (rest[0] as { params: { path: { sectionId: string } } }).params.path;
+        return ok(sectionId === quizPath.section.id ? [list('first', '1'), list('quiz-item', '2')] : []);
+      }
+      return get(p, ...rest);
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(url);
+    await user.click(await screen.findByRole('button', { name: 'Start quiz' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+    await screen.findByRole('heading', { name: 'Quiz passed' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/courses/${enrollment.courseId}/${enrollment.courseVersionId}`));
+  });
+
   it('offers a retry when the attempt fails', async () => {
     api.POST.mockImplementation(async (p: string) =>
       p === SUBMIT
@@ -164,13 +217,153 @@ describe('green-track quiz', () => {
     await waitFor(() => expect(router.state.location.pathname.endsWith('/after-quiz')).toBe(true));
     expect(screen.queryByRole('heading', { name: 'Locked by your instructor' })).not.toBeInTheDocument();
   });
+});
 
-  it('is not available in study mode', async () => {
-    renderApp(url.replace('track=green', 'track=blue'));
-    expect(await screen.findByRole('heading', { name: 'Quizzes are taken in strict mode' })).toBeInTheDocument();
-    for (const link of screen.getAllByRole('link', { name: 'Switch to strict mode' }))
-      expect(link.getAttribute('href')).toContain('track=green');
-    expect(api.POST.mock.calls.some(([p]) => p === '/api/quizzes/{quizId}/attempt')).toBe(false);
+describe('practice quiz in study mode', () => {
+  const blueUrl = url.replace('track=green', 'track=blue');
+  const PRACTICE = '/api/quizzes/{quizId}/practice';
+  const PRACTICE_SUBMIT = '/api/quizzes/{quizId}/practice/{practiceId}/submit';
+  const RESULTS = '/api/users/progress/courses/{courseId}/versions/{versionId}/study-quiz-results';
+  const STRICT_WRITES = /\/attempt|\/(start|stop)$|watchtime\/upsert/;
+  const strictWrites = () => api.POST.mock.calls.filter(([p]) => STRICT_WRITES.test(p));
+
+  function setPrimaryTouch(touch: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: touch && query === '(pointer: coarse)',
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+  }
+
+  /** The quiz served with `details` changed, e.g. to hide answers. */
+  function quizWith(details: Record<string, unknown>) {
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === ITEM ? ok({ item: { ...fixtures.itemQuiz.item, details: { ...fixtures.itemQuiz.item.details, ...details } } }) : get(p, ...rest),
+    );
+  }
+
+  async function practise(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: 'Start practice' }));
+    const total = fixtures.quizAttempt.questionRenderViews.length;
+    for (let i = 0; i < total; i++) {
+      await screen.findByText(`Question ${i + 1} of ${total}`);
+      await answerCurrent(user);
+      if (i < total - 1) await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Submit answers' }));
+  }
+
+  beforeEach(() => {
+    setPrimaryTouch(false);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => Promise.reject(new Error('camera should not be used'))) },
+    });
+  });
+
+  it('practises on a phone: no proctoring, no camera, and it says practice doesn’t count', async () => {
+    setPrimaryTouch(true);
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    expect(await screen.findByText('Practice quiz')).toBeInTheDocument();
+    expect(screen.getByText(/Practice doesn’t use your attempts and doesn’t count towards your strict progress or certificate/)).toBeInTheDocument();
+    await practise(user);
+    expect(api.POST).toHaveBeenCalledWith(PRACTICE, {
+      params: { path: { quizId: 'quiz-item' } },
+      body: { courseId: enrollment.courseId, versionId: enrollment.courseVersionId },
+    });
+    await waitFor(() => expect(api.POST.mock.calls.some(([p]) => p === PRACTICE_SUBMIT)).toBe(true));
+    const [, request] = api.POST.mock.calls.find(([p]) => p === PRACTICE_SUBMIT)!;
+    expect(request.params.path).toEqual({ quizId: 'quiz-item', practiceId: PRACTICE_ID });
+    expect(await screen.findByRole('heading', { name: 'Practice passed' })).toBeInTheDocument();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(strictWrites()).toEqual([]);
+    expect(screen.queryByRole('heading', { name: 'Continue on a computer' })).not.toBeInTheDocument();
+  });
+
+  it('practises even with no strict attempts left', async () => {
+    quizWith({ maxAttempts: 1 });
+    const post = api.POST.getMockImplementation()!;
+    api.POST.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === '/api/quizzes/{quizId}/attempt' ? ok({ message: 'You have no attempts left for this quiz.' }) : post(p, ...rest),
+    );
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    await practise(user);
+    expect(await screen.findByRole('heading', { name: 'Practice passed' })).toBeInTheDocument();
+    expect(screen.queryByText(/no attempts left/)).not.toBeInTheDocument();
+  });
+
+  it('shows the score, every answer’s feedback and “Practise again” when the quiz shows them', async () => {
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    await practise(user);
+    expect(await screen.findByText(/You scored/)).toHaveTextContent('80%');
+    const answers = screen.getByRole('list', { name: 'Your answers' });
+    expect(within(answers).getAllByText(/Correct|Incorrect|Partly correct/).length).toBeGreaterThan(0);
+    expect(within(answers).getByText(fixtures.quizSubmit.overallFeedback[0].answerFeedback)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Practise again/ }));
+    expect(await screen.findByText(/Question 1 of/)).toBeInTheDocument();
+    expect(api.POST.mock.calls.filter(([p]) => p === PRACTICE)).toHaveLength(2);
+  });
+
+  it('shows the score only, and “Practise again”, when the quiz hides answers', async () => {
+    quizWith({ showCorrectAnswersAfterSubmission: false, showExplanationAfterSubmission: false });
+    // What the backend's buildGradingResult returns with only showScoreAfterSubmission on.
+    const { totalScore, totalMaxScore, gradingStatus } = fixtures.quizSubmit;
+    const post = api.POST.getMockImplementation()!;
+    api.POST.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === PRACTICE_SUBMIT ? ok({ totalScore, totalMaxScore, gradingStatus }) : post(p, ...rest),
+    );
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    await practise(user);
+    expect(await screen.findByText(/You scored/)).toHaveTextContent('80%');
+    const answers = screen.getByRole('list', { name: 'Your answers' });
+    expect(within(answers).queryByText(/Correct|Incorrect/)).not.toBeInTheDocument();
+    expect(within(answers).queryByText(fixtures.quizSubmit.overallFeedback[0].answerFeedback)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Practise again/ })).toBeInTheDocument();
+  });
+
+  it('after practice refreshes study progress only, never strict progress, the current lesson or strict quiz state', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const user = userEvent.setup();
+    renderApp(blueUrl);
+    await practise(user);
+    await screen.findByRole('heading', { name: 'Practice passed' });
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey?: unknown[] })?.queryKey?.[0]);
+    expect(keys).toEqual(expect.arrayContaining(['study-progress', 'study-quiz-results']));
+    for (const strict of ['progress', 'section-items', 'enrollments', 'lesson']) expect(keys).not.toContain(strict);
+    expect(strictWrites()).toEqual([]);
+    invalidate.mockRestore();
+  });
+
+  it('strict mode after practice shows the full strict attempts and no practice score', async () => {
+    quizWith({ maxAttempts: 3 });
+    const get = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (p: string, ...rest: unknown[]) =>
+      p === RESULTS
+        ? ok([{ quizId: 'quiz-item', submissions: 2, bestScore: 4, latestScore: 4, maxScore: 5, firstPracticedAt: '2026-12-30T10:00:00.000Z', lastPracticedAt: '2026-12-30T11:00:00.000Z' }])
+        : get(p, ...rest),
+    );
+    const { unmount } = renderApp(blueUrl);
+    expect(await screen.findByText('Practice best 4/5')).toBeInTheDocument();
+    unmount();
+    renderApp(url);
+    expect(await screen.findByText('3 attempts')).toBeInTheDocument();
+    expect(screen.queryByText(/Practice best/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Practice doesn’t use your attempts/)).not.toBeInTheDocument();
   });
 });
 

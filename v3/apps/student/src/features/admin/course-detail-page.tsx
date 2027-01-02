@@ -25,6 +25,8 @@ import { useCourseVersion } from '@/features/courses/queries';
 import { useCourseSettings } from '@/features/learn/queries';
 
 import { CourseContent, ITEM_TYPES } from './course-content';
+import { useCohortRights } from './cohort-api';
+import { CourseCohorts } from './course-cohorts';
 import { CoursePeople } from './course-people';
 import { FinishedStudents } from './finished-students';
 import { DEFAULT_PEOPLE_SORT, isDefaultSort, type PeopleSort } from './people-sort';
@@ -40,6 +42,7 @@ export type CourseTab =
   | 'overview'
   | 'content'
   | 'people'
+  | 'cohorts'
   | 'registration'
   | 'feedback'
   | 'proctoring';
@@ -47,6 +50,7 @@ export const COURSE_TABS: CourseTab[] = [
   'overview',
   'content',
   'people',
+  'cohorts',
   'registration',
   'feedback',
   'proctoring',
@@ -58,7 +62,7 @@ export function parseCourseTab(raw: unknown): CourseTab | undefined {
     : undefined;
 }
 
-/** One course version, Luma "manage event"-style: title, then Overview / Content / People / Proctoring tabs. */
+/** One course version, Luma "manage event"-style: title, then its tabs (Overview, Content, People, …). */
 export function CourseDetailPage({
   courseId,
   versionId,
@@ -74,7 +78,10 @@ export function CourseDetailPage({
   const course = useCourse(courseId);
   const version = useCourseVersion(versionId);
   const navigate = useNavigate();
+  const { canManage: canManageCohorts } = useCohortRights(versionId);
   const [inviteOpen, setInviteOpen] = useState(false);
+  /** People shows only this cohort's students; empty means everyone. */
+  const [peopleCohort, setPeopleCohort] = useState('');
   useRecordCourseVisit(courseId, versionId);
 
   function goTo(next: CourseTab) {
@@ -95,8 +102,9 @@ export function CourseDetailPage({
     });
   }
 
+  // With cohorts, People has one more column to fit.
   return (
-    <StudioPage className="max-w-4xl">
+    <StudioPage className={version.data?.cohortDetails?.length ? 'max-w-5xl' : 'max-w-4xl'}>
       <nav
         aria-label="Breadcrumb"
         className="flex items-center gap-1 text-sm text-muted-foreground"
@@ -159,6 +167,11 @@ export function CourseDetailPage({
           <TabsTrigger value="people" className="flex-none px-0.5">
             People
           </TabsTrigger>
+          {canManageCohorts && (
+            <TabsTrigger value="cohorts" className="flex-none px-0.5">
+              Cohorts
+            </TabsTrigger>
+          )}
           <TabsTrigger value="registration" className="flex-none px-0.5">
             Registration
           </TabsTrigger>
@@ -193,6 +206,18 @@ export function CourseDetailPage({
             onInviteOpenChange={setInviteOpen}
             sort={peopleSort}
             onSortChange={sortPeople}
+            cohort={peopleCohort}
+            onCohortChange={setPeopleCohort}
+          />
+        </TabsContent>
+        <TabsContent value="cohorts" className="pt-6">
+          <CourseCohorts
+            courseId={courseId}
+            versionId={versionId}
+            onSeeStudents={(cohortId) => {
+              setPeopleCohort(cohortId);
+              goTo('people');
+            }}
           />
         </TabsContent>
         <TabsContent value="registration" className="pt-6">

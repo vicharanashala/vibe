@@ -31,6 +31,8 @@ import {
 import {QuestionBank} from '#root/modules/quizzes/classes/transformers/QuestionBank.js';
 import {QuestionBankService} from '#root/modules/quizzes/services/QuestionBankService.js';
 import {cloneModules} from '../utils/cloneModules.js';
+import {getCopyCourseName} from '../utils/getCopyCourseName.js';
+import {CourseVersionService} from '../services/CourseVersionService.js';
 import {CourseSetting} from '#root/modules/setting/index.js';
 import {COURSES_TYPES} from '../types.js';
 import {CourseTransferService} from '../services/CourseTransferService.js';
@@ -512,6 +514,56 @@ describe('Course transfer (export / import)', () => {
         source.courseId,
       );
       await expectSettings(cloned);
+    });
+
+    it('keeps the course mode through export, import and version copy', async () => {
+      const name = faker.commerce.productName() + ' ' + faker.string.uuid();
+      const source = await seedCourse(name);
+      const db = container.get<MongoDatabase>(GLOBAL_TYPES.Database);
+      const versions = await db.getCollection('newCourseVersion');
+      await versions.updateOne(
+        {_id: new ObjectId(source.versionId)},
+        {$set: {courseMode: 'strict'}},
+      );
+
+      const bundle = await transferService.exportCourseVersion(
+        source.courseId,
+        source.versionId,
+      );
+      expect(bundle.version.courseMode).toBe('strict');
+      const created = await transferService.importCourse(bundle, importerId);
+      expect((await courseRepo.readVersion(created.versionId)).courseMode).toBe(
+        'strict',
+      );
+
+      const versionService = container.get<CourseVersionService>(
+        COURSES_TYPES.CourseVersionService,
+      );
+      expect(
+        await versionService.copyCourseVersion(
+          source.courseId,
+          source.versionId,
+        ),
+      ).toBe(true);
+      const courses = await db.getCollection('newCourse');
+      const copy = await courses.findOne({name: getCopyCourseName(name)});
+      expect(copy?.versions).toHaveLength(1);
+      expect(
+        (await courseRepo.readVersion(copy!.versions[0].toString())).courseMode,
+      ).toBe('strict');
+    });
+
+    it('leaves the course mode out of a bundle for a both-modes course, and imports it as both', async () => {
+      const source = await seedCourse(faker.commerce.productName());
+      const bundle = await transferService.exportCourseVersion(
+        source.courseId,
+        source.versionId,
+      );
+      expect(bundle.version).not.toHaveProperty('courseMode');
+      const created = await transferService.importCourse(bundle, importerId);
+      expect(
+        (await courseRepo.readVersion(created.versionId)).courseMode ?? 'both',
+      ).toBe('both');
     });
 
     it('keeps module, section and item lock settings through export, import and copy', async () => {

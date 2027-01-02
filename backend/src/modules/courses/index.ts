@@ -24,6 +24,7 @@ import {
   SECTION_VALIDATORS,
   STRICT_MODE_VALIDATORS,
   STUDY_MODE_VALIDATORS,
+  AVAILABILITY_VALIDATORS,
 } from './classes/validators/index.js';
 import {notificationsContainerModule} from '../notifications/container.js';
 
@@ -68,5 +69,6 @@ export const coursesModuleValidators: Function[] = [
   ...SECTION_VALIDATORS,
   ...STUDY_MODE_VALIDATORS,
   ...STRICT_MODE_VALIDATORS,
+  ...AVAILABILITY_VALIDATORS,
   ...COURSE_TRANSFER_VALIDATORS
 ]

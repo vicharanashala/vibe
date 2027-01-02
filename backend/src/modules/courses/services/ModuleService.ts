@@ -23,11 +23,17 @@ import {
   IItemRepository,
 } from '#root/shared/database/interfaces/index.js';
 import {EnrollmentRepository} from '#root/shared/index.js';
-import {ObjectId} from 'mongodb';
+import {ClientSession, ObjectId} from 'mongodb';
 import {SETTING_TYPES} from '#root/modules/setting/types.js';
 import {CourseSettingService} from '#root/modules/setting/index.js';
 import {USERS_TYPES} from '#root/modules/users/types.js';
 import {ProgressService} from '#root/modules/users/services/ProgressService.js';
+import {
+  applySetting,
+  assertEveryNodeHasAMode,
+  Availability,
+  availabilitySettings,
+} from '#courses/utils/modeAvailability.js';
 
 @injectable()
 export class ModuleService extends BaseService {
@@ -238,6 +244,8 @@ export class ModuleService extends BaseService {
       } else {
         module.studyModeEnabled = studyModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
       module.updatedAt = new Date();
       version.updatedAt = new Date();
 
@@ -277,6 +285,8 @@ export class ModuleService extends BaseService {
       } else {
         module.strictModeEnabled = strictModeEnabled;
       }
+      // Safety net for the old per-mode endpoints and direct API calls.
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
       module.updatedAt = new Date();
       version.updatedAt = new Date();
 
@@ -309,6 +319,88 @@ export class ModuleService extends BaseService {
 
       return updatedVersion;
     });
+  }
+
+  /**
+   * Sets both of this module's mode settings from one "Available in" value
+   * (design D2) in one transaction, after the at-least-one-mode check.
+   * Recomputes strict counts and progress when the strict setting changes.
+   * Returns the version and the settings before the change (for the audit).
+   */
+  public async updateModuleAvailability(
+    versionId: string,
+    moduleId: string,
+    mode: Availability,
+  ) {
+    return this._withTransaction(async session => {
+      const versionStatus = await this.courseRepo.getCourseVersionStatus(
+        versionId,
+        session,
+      );
+      if (versionStatus === 'archived') {
+        throw new ForbiddenError(
+          'This course version is archived and cannot be updated.',
+        );
+      }
+      const version = await this.courseRepo.readVersion(versionId, session);
+      if (!version) throw new NotFoundError(`Version ${versionId} not found.`);
+      const module = version.modules.find(
+        m => m.moduleId?.toString() === moduleId,
+      );
+      if (!module) throw new NotFoundError(`Module ${moduleId} not found.`);
+
+      const before = {
+        studyModeEnabled: module.studyModeEnabled ?? null,
+        strictModeEnabled: module.strictModeEnabled ?? null,
+      };
+      const after = availabilitySettings(mode);
+      applySetting(module as any, 'studyModeEnabled', after.studyModeEnabled);
+      applySetting(module as any, 'strictModeEnabled', after.strictModeEnabled);
+      await assertEveryNodeHasAMode(this.itemRepo, version, session);
+      module.updatedAt = new Date();
+      version.updatedAt = new Date();
+
+      let updatedVersion = await this.courseRepo.updateVersion(
+        versionId,
+        version,
+        session,
+      );
+      if (before.strictModeEnabled !== after.strictModeEnabled) {
+        updatedVersion = await this._recomputeStrict(version, session);
+      }
+      return {version: updatedVersion, before, after};
+    });
+  }
+
+  /** Strict item counts and every enrolled student's strict progress, after a strict-mode change. */
+  private async _recomputeStrict(
+    version: ICourseVersion,
+    session: ClientSession,
+  ) {
+    const versionId = version._id.toString();
+    const {totalItems, itemCounts} =
+      await this.itemRepo.calculateItemCountsForVersion(versionId, session);
+    version.totalItems = totalItems;
+    version.itemCounts = itemCounts;
+    const updatedVersion = await this.courseRepo.updateVersion(
+      versionId,
+      version,
+      session,
+    );
+    const courseId = version.courseId.toString();
+    const enrollments = await this.enrollmentRepo.getByCourseVersion(
+      courseId,
+      versionId,
+      session,
+    );
+    await this.progressService.recomputeStrictEnrollmentProgress(
+      enrollments,
+      courseId,
+      versionId,
+      totalItems,
+      session,
+    );
+    return updatedVersion;
   }
 
   /**
