@@ -44,7 +44,9 @@ export function useCohortRights(versionId: string) {
   const roles = (taught.data ?? []).flatMap((c) => c.roles?.[versionId] ?? []);
   const isManager = roles.includes('MANAGER');
   return {
-    /** Create, rename and delete cohorts, and choose which ones an instructor sees. */
+    /** Create, rename and delete cohorts. The backend lets instructors do this too. */
+    canEditCohorts: isAdmin || isManager || roles.includes('INSTRUCTOR'),
+    /** Choose which cohorts an instructor sees. The backend keeps this to managers. */
     canManage: isAdmin || isManager,
     /** Put students who have no cohort into one. TAs can only look. */
     canAddStudents: isAdmin || isManager || roles.includes('INSTRUCTOR'),

@@ -264,22 +264,37 @@ describe('the Cohorts tab', () => {
 });
 
 describe('an instructor who isn’t an admin', () => {
-  it('sees cohorts but can’t manage them or assign colleagues, and must pick one when inviting', async () => {
+  function signInAsInstructor() {
     signInTeacher();
     const asTeacher = api.GET.getMockImplementation() as typeof get;
     api.GET.mockImplementation(async (path: string, opts?: Opts) =>
       [ENROLLMENTS, VERSION, COHORTS].includes(path) ? get(path, opts) : asTeacher(path, opts),
     );
+  }
+
+  it('can’t assign colleagues to cohorts, and must pick one when inviting', async () => {
+    signInAsInstructor();
     const user = userEvent.setup();
     renderApp(`/admin/courses/${FEEDBACK.courseId}/${FEEDBACK.versionId}?tab=people`);
     await row('ravi@example.com');
     expect(await screen.findByRole('checkbox', { name: 'Select Chitra Test' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Cohorts' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Cohorts' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Change cohorts/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Invite' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('tab', { name: 'Instructor' }));
     expect(within(dialog).getByLabelText('Cohort')).toHaveDisplayValue('Choose a cohort');
+  });
+
+  it('creates a cohort from the Cohorts tab', async () => {
+    signInAsInstructor();
+    const user = userEvent.setup();
+    renderApp(`/admin/courses/${FEEDBACK.courseId}/${FEEDBACK.versionId}?tab=cohorts`);
+    await user.click(await screen.findByRole('button', { name: 'New cohort' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'Section C');
+    await user.click(within(dialog).getByRole('button', { name: 'Create cohort' }));
+    await waitFor(() => expect(call(api.POST, COHORTS)?.body).toEqual({ newCohortName: 'section c' }));
   });
 });

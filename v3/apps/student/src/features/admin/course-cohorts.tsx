@@ -57,15 +57,15 @@ export function CourseCohorts({
   versionId: string;
   onSeeStudents: (cohortId: string) => void;
 }) {
-  const { canManage } = useCohortRights(versionId);
-  const cohorts = useCohorts(courseId, versionId, canManage);
+  const { canEditCohorts } = useCohortRights(versionId);
+  const cohorts = useCohorts(courseId, versionId, canEditCohorts);
   const update = useUpdateCohort(courseId, versionId);
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Cohort | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Cohort | null>(null);
 
-  if (!canManage)
-    return <p className="text-sm text-muted-foreground">Only admins and course managers can manage cohorts.</p>;
+  if (!canEditCohorts)
+    return <p className="text-sm text-muted-foreground">Only admins, course managers and instructors can manage cohorts.</p>;
 
   const all = cohorts.data ?? [];
   const shown = all.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
