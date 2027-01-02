@@ -47,26 +47,24 @@ describe('study progress calculation', () => {
   it('counts study views and strict completions together', () => {
     const {ids, version, groups} = course();
     const eligible = eligibleLessons(lessonsOf(version, groups));
-    expect(eligible).toEqual([ids.v1, ids.v2, ids.a1]);
+    expect(eligible).toEqual([ids.v1, ids.v2, ids.a1, ids.q1]);
     const p = computeStudyProgress(eligible, [ids.v1], [ids.a1]);
     expect(p).toMatchObject({
       studiedItems: 2,
-      totalItems: 3,
-      percentStudied: 67,
+      totalItems: 4,
+      percentStudied: 50,
     });
     expect(p.studiedItemIds.sort()).toEqual([ids.v1, ids.a1].sort());
   });
 
-  it('leaves out strict-only, quiz and hidden lessons from the total', () => {
+  it('leaves out strict-only and hidden lessons from the total, and counts study-allowed quizzes', () => {
     const {ids, version, groups} = course();
     const eligible = eligibleLessons(lessonsOf(version, groups));
     expect(eligible).not.toContain(ids.b1);
-    expect(eligible).not.toContain(ids.q1);
     expect(eligible).not.toContain(ids.hidden);
+    expect(eligible).toContain(ids.q1);
     // A strict completion of a strict-only video doesn't count either.
-    expect(
-      computeStudyProgress(eligible, [], [ids.b1, ids.q1]).studiedItems,
-    ).toBe(0);
+    expect(computeStudyProgress(eligible, [], [ids.b1]).studiedItems).toBe(0);
   });
 
   it('follows the teacher turning study mode off and on again', () => {
@@ -87,7 +85,7 @@ describe('study progress calculation', () => {
       [ids.v1],
       [],
     );
-    expect(on).toMatchObject({studiedItems: 1, totalItems: 3});
+    expect(on).toMatchObject({studiedItems: 1, totalItems: 4});
   });
 
   it('is 0 of 0 with 0% when nothing can be studied', () => {
@@ -104,6 +102,238 @@ describe('study progress calculation', () => {
     (groups[1].items[0] as {studyModeEnabled?: boolean}).studyModeEnabled =
       true;
     expect(eligibleLessons(lessonsOf(version, groups))).toContain(ids.b1);
+  });
+});
+
+/**
+ * Every backend/study-progress scenario at the calculation level. `completed`
+ * is what getCompletedItemIdsIgnoringStrictMode returns (strict completions
+ * kept after a lesson leaves strict mode); `practised` the practised quizzes.
+ */
+describe('study progress with modes (spec backend/study-progress)', () => {
+  type Ref = {
+    _id: string;
+    type: string;
+    studyModeEnabled?: boolean | null;
+    strictModeEnabled?: boolean | null;
+  };
+  function build(
+    refs: Ref[],
+    opts: {courseMode?: 'both' | 'strict' | 'study'; module?: object} = {},
+  ) {
+    const g = id();
+    const version = {
+      courseMode: opts.courseMode,
+      modules: [
+        {
+          moduleId: 'm',
+          ...opts.module,
+          sections: [{sectionId: 's', itemsGroupId: g}],
+        },
+      ],
+    };
+    return {version, groups: [{_id: g, items: refs}]};
+  }
+  const eligibleOf = (b: ReturnType<typeof build>) =>
+    eligibleLessons(lessonsOf(b.version, b.groups));
+  const studyOff = {studyModeEnabled: false};
+  const studyOnly = {studyModeEnabled: true, strictModeEnabled: false};
+
+  it('mix of study and strict: 2 of 4', () => {
+    const [a, b, c, d] = [id(), id(), id(), id()];
+    const e = eligibleOf(
+      build([
+        {_id: a, type: 'VIDEO'},
+        {_id: b, type: 'BLOG'},
+        {_id: c, type: 'VIDEO'},
+        {_id: d, type: 'BLOG'},
+      ]),
+    );
+    expect(computeStudyProgress(e, [a], [c])).toMatchObject({
+      studiedItems: 2,
+      totalItems: 4,
+      percentStudied: 50,
+    });
+  });
+
+  it('strict-only lessons and quizzes where study mode is off are left out: total 3', () => {
+    const v = [id(), id(), id()];
+    const g1 = id();
+    const g2 = id();
+    const version = {
+      modules: [
+        {moduleId: 'm1', sections: [{sectionId: 's1', itemsGroupId: g1}]},
+        {
+          moduleId: 'm2',
+          studyModeEnabled: false,
+          sections: [{sectionId: 's2', itemsGroupId: g2}],
+        },
+      ],
+    };
+    const groups = [
+      {
+        _id: g1,
+        items: [
+          ...v.map(_id => ({_id, type: 'VIDEO'})),
+          {_id: id(), type: 'QUIZ', ...studyOff},
+          {_id: id(), type: 'QUIZ', ...studyOff},
+        ],
+      },
+      {_id: g2, items: [{_id: id(), type: 'VIDEO'}]},
+    ];
+    expect(eligibleLessons(lessonsOf(version, groups))).toEqual(v);
+  });
+
+  it('study-allowed quizzes are counted: total 5', () => {
+    const e = eligibleOf(
+      build([
+        {_id: id(), type: 'VIDEO'},
+        {_id: id(), type: 'VIDEO'},
+        {_id: id(), type: 'VIDEO'},
+        {_id: id(), type: 'QUIZ'},
+        {_id: id(), type: 'QUIZ'},
+        {_id: id(), type: 'VIDEO', ...studyOff},
+      ]),
+    );
+    expect(e).toHaveLength(5);
+  });
+
+  it('a practised quiz counts as covered, at any score', () => {
+    const q = id();
+    const e = eligibleOf(build([{_id: q, type: 'QUIZ'}]));
+    expect(computeStudyProgress(e, [], [], [q])).toMatchObject({
+      studiedItems: 1,
+      totalItems: 1,
+      studiedItemIds: [q],
+    });
+  });
+
+  it('nothing studyable is 0 of 0 with 0%', () => {
+    const e = eligibleOf(
+      build([{_id: id(), type: 'VIDEO'}], {courseMode: 'strict'}),
+    );
+    expect(computeStudyProgress(e, [], [])).toMatchObject({
+      studiedItems: 0,
+      totalItems: 0,
+      percentStudied: 0,
+    });
+  });
+
+  it('a study-only course counts everything, whatever the module says', () => {
+    const e = eligibleOf(
+      build(
+        [
+          {_id: id(), type: 'VIDEO'},
+          {_id: id(), type: 'QUIZ'},
+        ],
+        {
+          courseMode: 'study',
+          module: studyOff,
+        },
+      ),
+    );
+    expect(e).toHaveLength(2);
+  });
+
+  it('drops lessons in neither mode from the total', () => {
+    const [ok, none] = [id(), id()];
+    const e = eligibleOf(
+      build([
+        {_id: ok, type: 'VIDEO'},
+        {
+          _id: none,
+          type: 'VIDEO',
+          studyModeEnabled: false,
+          strictModeEnabled: false,
+        },
+      ]),
+    );
+    expect(e).toEqual([ok]);
+    expect(
+      lessonsOf(
+        build([
+          {
+            _id: none,
+            type: 'VIDEO',
+            studyModeEnabled: false,
+            strictModeEnabled: false,
+          },
+        ]).version,
+        build([]).groups,
+      ),
+    ).toEqual([]);
+  });
+
+  describe('the four confirmed cases', () => {
+    it('a study-only item studied counts for study', () => {
+      const v = id();
+      const e = eligibleOf(build([{_id: v, type: 'VIDEO', ...studyOnly}]));
+      expect(computeStudyProgress(e, [v], []).studiedItems).toBe(1);
+    });
+
+    it('a strict-only item completed in strict mode does not count for study', () => {
+      const v = id();
+      const other = id();
+      const e = eligibleOf(
+        build([
+          {_id: v, type: 'VIDEO', ...studyOff},
+          {_id: other, type: 'VIDEO'},
+        ]),
+      );
+      expect(e).toEqual([other]);
+      expect(computeStudyProgress(e, [], [v]).studiedItems).toBe(0);
+    });
+
+    it('a both-modes item completed in strict mode counts for study', () => {
+      const v = id();
+      const e = eligibleOf(build([{_id: v, type: 'VIDEO'}]));
+      expect(computeStudyProgress(e, [], [v]).studiedItems).toBe(1);
+    });
+
+    it('a both-modes quiz passed in strict mode counts as covered without practice', () => {
+      const q = id();
+      const e = eligibleOf(build([{_id: q, type: 'QUIZ'}]));
+      expect(computeStudyProgress(e, [], [q], [])).toMatchObject({
+        studiedItems: 1,
+        studiedItemIds: [q],
+      });
+    });
+  });
+
+  it('removed from strict mode after a strict completion: still covered for study', () => {
+    const v = id();
+    // The completion comes from the unfiltered read, so it is still here.
+    const e = eligibleOf(build([{_id: v, type: 'VIDEO', ...studyOnly}]));
+    expect(computeStudyProgress(e, [], [v]).studiedItems).toBe(1);
+  });
+
+  it('removed from study mode after studying: leaves the study total and covered count', () => {
+    const [v, other] = [id(), id()];
+    const e = eligibleOf(
+      build([
+        {_id: v, type: 'VIDEO', ...studyOff},
+        {_id: other, type: 'VIDEO'},
+      ]),
+    );
+    expect(computeStudyProgress(e, [v], [])).toMatchObject({
+      studiedItems: 0,
+      totalItems: 1,
+    });
+  });
+
+  it('a studied study-only video put into strict mode stays covered for study', () => {
+    const v = id();
+    const e = eligibleOf(
+      build([
+        {
+          _id: v,
+          type: 'VIDEO',
+          studyModeEnabled: true,
+          strictModeEnabled: true,
+        },
+      ]),
+    );
+    expect(computeStudyProgress(e, [v], []).studiedItems).toBe(1);
   });
 });
 

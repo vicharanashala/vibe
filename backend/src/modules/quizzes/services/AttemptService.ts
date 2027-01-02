@@ -36,6 +36,11 @@ import { injectable, inject } from 'inversify';
 import { ClientSession, ObjectId } from 'mongodb';
 import { NotFoundError, BadRequestError, ForbiddenError } from 'routing-controllers';
 import { QuestionBankService } from './QuestionBankService.js';
+import {
+  buildGradingResult,
+  drawQuizQuestions,
+  gradeAnswers,
+} from './grading.js';
 import { QuestionService } from './QuestionService.js';
 import { QUIZZES_TYPES } from '../types.js';
 import { instanceToPlain } from 'class-transformer';
@@ -142,39 +147,19 @@ class AttemptService extends BaseService {
   private async _getQuestionsForAttempt(
     quiz: QuizItem,
     userId: string,
+    {includePeerQuestion = true}: {includePeerQuestion?: boolean} = {},
   ): Promise<{
     questionDetails: IQuestionDetails[];
     questionRenderViews: IQuestionRenderView[];
   }> {
-    const questionsBankRefs = quiz.details.questionBankRefs || [];
-    const selectedQuestionIds: string[] = [];
-
-    for (const questionBankRef of questionsBankRefs) {
-      const questionIdsForBank =
-        await this.questionBankService.getQuestions(questionBankRef);
-      selectedQuestionIds.push(...questionIdsForBank);
-    }
-
-    const questionDetails: IQuestionDetails[] = [];
-    const questionRenderViews: IQuestionRenderView[] = [];
-
-    // Loop through selectedQuestionIds and fetch each question
-    for (const questionId of selectedQuestionIds) {
-      const question = (await this.questionService.getByIdWithoutExplanation(
-        questionId,
-        true,
-      )) as BaseQuestion;
-      const questionDetail: IQuestionDetails = {
-        questionId: new ObjectId(questionId),
-        parameterMap: question.isParameterized
-          ? generateRandomParameterMap(question.parameters)
-          : null,
-      };
-      questionDetails.push(questionDetail);
-      questionRenderViews.push(
-        new QuestionProcessor(question).render(questionDetail.parameterMap),
-      );
-    }
+    const {questionDetails, questionRenderViews} = await drawQuizQuestions(
+      quiz,
+      {
+        questionBankService: this.questionBankService,
+        questionService: this.questionService,
+      },
+    );
+    if (!includePeerQuestion) return {questionDetails, questionRenderViews};
 
     // Stage-2 crowd questions: append at most one COLLECTING (not-yet-eligible)
     // student-submitted MCQ tied to the video segments immediately preceding
@@ -343,21 +328,7 @@ class AttemptService extends BaseService {
     quiz: QuizItem,
     grading: IGradingResult,
   ): Partial<IGradingResult> {
-    const result: Partial<IGradingResult> = {};
-    if (quiz.details.showScoreAfterSubmission) {
-      result.totalScore = grading.totalScore;
-      result.totalMaxScore = grading.totalMaxScore;
-      result.gradingStatus = grading.gradingStatus;
-    }
-
-    if (
-      quiz.details.showCorrectAnswersAfterSubmission ||
-      quiz.details.showExplanationAfterSubmission
-    ) {
-      result.overallFeedback = grading.overallFeedback;
-    }
-
-    return result;
+    return buildGradingResult(quiz, grading);
   }
 
   private async _grade(
@@ -378,94 +349,12 @@ class AttemptService extends BaseService {
       attempt.quizId.toString(),
       session,
     );
-    const feedbacks: IQuestionAnswerFeedback[] = [];
-    let totalScore = 0;
-    let totalMaxScore = 0;
-
-    // Phase 3: peer-contributed (STUDENT_GENERATED) questions are ungraded.
-    // Pre-compute their ids so we can skip them everywhere below.
-    const peerQuestionIds = new Set(
-      attempt.questionDetails
-        .filter(qd => qd.source === 'STUDENT_GENERATED')
-        .map(qd => qd.questionId.toString()),
+    return gradeAnswers(
+      quiz,
+      attempt.questionDetails,
+      answers,
+      this.questionService,
     );
-
-    // Calculate totalMaxScore from graded questions in the attempt only
-    for (const questionDetail of attempt.questionDetails) {
-      if (questionDetail.source === 'STUDENT_GENERATED') continue;
-      const question = await this.questionService.getById(
-        questionDetail.questionId.toString(),
-        true,
-      );
-      totalMaxScore +=
-        typeof question.points === 'number' && question.points > 0
-          ? question.points
-          : 1;
-    }
-
-
-    // Now grade only the answered, graded (non-peer) questions
-    for (const answer of answers) {
-      if (peerQuestionIds.has(answer.questionId.toString())) continue;
-      const question = await this.questionService.getById(
-        answer.questionId.toString(),
-        true,
-      );
-
-      // to get selected answers in text
-      const selectedAnswerTexts = getSelectedItemTexts(question, answer.answer);
-
-      //Find parameter map for the question
-      const questionDetail = attempt.questionDetails.find(
-        qd => qd.questionId.toString() === answer.questionId.toString(),
-      );
-      const parameterMap = questionDetail?.parameterMap;
-      // answer.lotItemId.toString()
-      const feedback: IQuestionAnswerFeedback = await new QuestionProcessor(
-        question,
-      ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
-      const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
-      feedbacks.push(res as IQuestionAnswerFeedback);
-      totalScore += feedback.score;
-    }
-
-    // Completion check: every graded (non-peer) question must have an answer.
-    // Peer-contributed questions are optional and don't affect completion.
-    const requiredAnswerCount =
-      attempt.questionDetails.length - peerQuestionIds.size;
-    const submittedNonPeerAnswers = answers.filter(
-      a => !peerQuestionIds.has(a.questionId.toString()),
-    ).length;
-    if (submittedNonPeerAnswers != requiredAnswerCount) {
-      const result: IGradingResult = {
-        gradingStatus: 'FAILED',
-        overallFeedback: feedbacks,
-        totalMaxScore,
-        totalScore,
-        gradedAt: new Date(),
-        gradedBy: 'system',
-      };
-      return result;
-    }
-
-    const effectivePassThreshold =
-      process.env.E2E_TESTING === 'true'?
-      0 : quiz.details.passThreshold;
-
-    // If totalMaxScore is zero (e.g. quiz with only peer questions), treat as PASSED.
-    const passed =
-      totalMaxScore === 0 ||
-      totalScore / totalMaxScore >= effectivePassThreshold;
-    const result: IGradingResult = {
-      gradingStatus: passed ? 'PASSED' : 'FAILED',
-      overallFeedback: feedbacks,
-      totalMaxScore,
-      totalScore,
-      gradedAt: new Date(),
-      gradedBy: 'system',
-    };
-
-    return result;
   }
 
   /**

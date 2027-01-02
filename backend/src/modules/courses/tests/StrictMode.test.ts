@@ -378,6 +378,88 @@ describe('Strict mode (per-module/section/item opt-out)', () => {
     }, 90000);
   });
 
+  describe('at least one mode (NO_MODE_AVAILABLE)', () => {
+    const putStudy = (path: string, value: boolean | null) =>
+      admin(request(app).put(`/courses/versions/${versionId}/${path}`)).send({
+        studyModeEnabled: value,
+      });
+
+    it('refuses turning strict mode off on an item whose study mode is disallowed, and changes nothing', async () => {
+      await seedCourse();
+      const item = await addBlog();
+      await addBlog();
+      await putStudy(`items/${item}/study-mode`, false).expect(200);
+
+      const res = await putItem(item, false);
+      expect(res.status).toBe(409);
+      expect(res.body.name).toBe('NO_MODE_AVAILABLE');
+      expect(res.body.details.nodes).toEqual([
+        {level: 'item', id: item, name: expect.any(String)},
+      ]);
+      expect(res.body.details.nodes[0].name).not.toBe('');
+
+      const s = await readStructure();
+      expect(
+        s.items.find((i: any) => i._id === item).strictModeEnabled ?? null,
+      ).toBeNull();
+      expect(s.version.totalItems).toBe(2);
+    }, 90000);
+
+    it('refuses an inherited conflict on the module, naming the item, and leaves the module unchanged', async () => {
+      await seedCourse();
+      const item = await addBlog();
+      await putStudy(`items/${item}/study-mode`, false).expect(200);
+
+      const res = await putModule(false);
+      expect(res.status).toBe(409);
+      expect(res.body.details.nodes).toEqual([
+        {level: 'item', id: item, name: expect.any(String)},
+      ]);
+      const s = await readStructure();
+      expect(s.module.strictModeEnabled ?? null).toBeNull();
+      expect(s.version.totalItems).toBe(1);
+
+      // The same refusal on the section.
+      expect((await putSection(false)).status).toBe(409);
+      expect(
+        (await readStructure()).section.strictModeEnabled ?? null,
+      ).toBeNull();
+    }, 90000);
+
+    it('refuses turning study mode off where strict mode is already off', async () => {
+      await seedCourse();
+      const item = await addBlog();
+      await putModule(false).expect(200);
+
+      const res = await putStudy(`modules/${moduleId}/study-mode`, false);
+      expect(res.status).toBe(409);
+      expect(res.body.details.nodes).toEqual(
+        expect.arrayContaining([
+          {level: 'module', id: moduleId, name: expect.any(String)},
+          {level: 'section', id: sectionId, name: expect.any(String)},
+          {level: 'item', id: item, name: expect.any(String)},
+        ]),
+      );
+      expect(
+        (await readStructure()).module.studyModeEnabled ?? null,
+      ).toBeNull();
+      expect(
+        (
+          await putStudy(
+            `modules/${moduleId}/sections/${sectionId}/study-mode`,
+            false,
+          )
+        ).status,
+      ).toBe(409);
+      expect((await putStudy(`items/${item}/study-mode`, false)).status).toBe(
+        409,
+      );
+      // An override that keeps a mode is still allowed.
+      await putItem(item, true).expect(200);
+      await putStudy(`items/${item}/study-mode`, false).expect(200);
+    }, 90000);
+  });
+
   describe('strict progress exclusion and linear progression', () => {
     it('excludes removed items from strict progress and skips them in linear progression to reach 100%', async () => {
       await seedCourse();

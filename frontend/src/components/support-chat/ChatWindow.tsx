@@ -8,7 +8,6 @@ interface ChatWindowProps {
   courseId?: string;
   courseVersionId?: string;
   cohortId?: string;
-  initialPrompt?: string;
   onNewMessage?: () => void;
 }
 
@@ -30,16 +29,14 @@ export default function ChatWindow({
   courseId,
   courseVersionId,
   cohortId,
-  initialPrompt,
   onNewMessage,
 }: ChatWindowProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [ratedQuestionIds, setRatedQuestionIds] = useState<Set<string>>(new Set());
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const { sendMessage, rateResolution } = useSupportChat();
-  const sentInitialPromptRef = useRef<string>();
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -57,13 +54,15 @@ export default function ChatWindow({
     loadHistory();
   }, []);
 
-  const sendPrompt = async (prompt: string) => {
-    if (!prompt.trim() || loading) return;
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!input.trim() || loading) return;
 
     const userMessage: Message = {
       id: `msg-${Date.now()}`,
       type: 'user',
-      text: prompt,
+      text: input,
       timestamp: new Date(),
     };
 
@@ -74,7 +73,7 @@ export default function ChatWindow({
 
     try {
       const response = await sendMessage(
-        prompt,
+        input,
         courseId,
         courseVersionId,
         cohortId
@@ -108,18 +107,6 @@ export default function ChatWindow({
     }
   };
 
-  useEffect(() => {
-    if (!initialPrompt || sentInitialPromptRef.current === initialPrompt) return;
-    sentInitialPromptRef.current = initialPrompt;
-    void sendPrompt(initialPrompt);
-  }, [initialPrompt]);
-
-  const handleSendMessage = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!input.trim() || loading) return;
-    await sendPrompt(input);
-  };
-
   const handleRate = async (
     questionId: string | undefined,
     rating: 'helpful' | 'not_helpful'
@@ -138,8 +125,8 @@ export default function ChatWindow({
     <div className='flex flex-col h-full'>
       {/* Header */}
       <div className='bg-blue-600 text-white px-4 py-3 rounded-t-lg'>
-        <h3 className='font-semibold text-sm'>Support Chat</h3>
-        <p className='text-xs opacity-90'>Ask a support question</p>
+        <h3 className='font-semibold text-sm'>Support Assistant</h3>
+        <p className='text-xs opacity-90'>Ask about technical issues</p>
       </div>
 
       {/* Messages Container */}

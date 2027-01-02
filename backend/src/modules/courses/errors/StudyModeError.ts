@@ -1,7 +1,11 @@
 import {HttpError} from 'routing-controllers';
 import type {StudyModeSource} from '#root/shared/interfaces/models.js';
 
-/** Why a study-mode lesson read was refused. Sent as the error body's `name`. */
+/**
+ * Why a study-mode lesson read was refused. Sent as the error body's `name`.
+ * `STUDY_MODE_QUIZ` is no longer thrown (quizzes can be practised in study
+ * mode); it stays for one release so older v3 bundles still parse it.
+ */
 export type StudyModeErrorCode = 'STUDY_MODE_DISABLED' | 'STUDY_MODE_QUIZ';
 
 /**

@@ -3,7 +3,7 @@ import { ApiError } from '@vibe/api';
 
 import { api } from '@/lib/api';
 
-import type { LessonRef } from './queries';
+import { studyKeys, type LessonRef } from './queries';
 
 /** The backend serialises some ObjectIds as raw BSON buffers: {buffer:{data:[…12 bytes]}}. */
 type RawId = string | { buffer?: { data?: number[] }; $oid?: string } | null | undefined;
@@ -65,26 +65,32 @@ function fail(result: { error?: unknown; response: Response }, fallback: string)
   throw new ApiError(result.response.status, message || fallback, result.error);
 }
 
+type RawQuestion = { _id: RawId; type: QuestionType; text: string; hint?: string; points?: number | null; lotItems?: { _id: RawId; text: string }[] };
+
+function toQuestions(views: RawQuestion[] | undefined): QuizQuestion[] {
+  return (views ?? []).map((q) => ({
+    id: toId(q._id),
+    type: q.type,
+    text: q.text,
+    hint: q.hint || undefined,
+    points: q.points,
+    options: (q.lotItems ?? []).map((l) => ({ id: toId(l._id), text: l.text })),
+  }));
+}
+
+function toResult(data: unknown): QuizResult {
+  const result = data as QuizResult & { overallFeedback?: (QuestionFeedback & { questionId: RawId })[] };
+  return { ...result, overallFeedback: (result.overallFeedback ?? []).map((f) => ({ ...f, questionId: toId(f.questionId) })) };
+}
+
 /** POST /quizzes/{quizId}/attempt — returns the attempt id and its (shuffled) questions. */
 export async function createAttempt(quizId: string): Promise<{ attemptId: string; questions: QuizQuestion[] } | { noAttemptsLeft: string }> {
   const result = await api.POST('/api/quizzes/{quizId}/attempt', { params: { path: { quizId } }, body: {} as never });
-  const data = result.data as
-    | { attemptId?: RawId; message?: string; questionRenderViews?: { _id: RawId; type: QuestionType; text: string; hint?: string; points?: number | null; lotItems?: { _id: RawId; text: string }[] }[] }
-    | undefined;
+  const data = result.data as { attemptId?: RawId; message?: string; questionRenderViews?: RawQuestion[] } | undefined;
   if (!result.response.ok) fail(result, 'The quiz could not be started.');
   // The backend answers 200 with only a message when no attempts are left.
   if (data?.message && !data.attemptId) return { noAttemptsLeft: data.message };
-  return {
-    attemptId: toId(data?.attemptId),
-    questions: (data?.questionRenderViews ?? []).map((q) => ({
-      id: toId(q._id),
-      type: q.type,
-      text: q.text,
-      hint: q.hint || undefined,
-      points: q.points,
-      options: (q.lotItems ?? []).map((l) => ({ id: toId(l._id), text: l.text })),
-    })),
-  };
+  return { attemptId: toId(data?.attemptId), questions: toQuestions(data?.questionRenderViews) };
 }
 
 /**
@@ -109,8 +115,38 @@ export async function submitAttempt(
     } as never,
   });
   if (!result.response.ok) fail(result, 'Your answers could not be submitted.');
-  const data = result.data as unknown as QuizResult & { overallFeedback?: (QuestionFeedback & { questionId: RawId })[] };
-  return { ...data, overallFeedback: (data.overallFeedback ?? []).map((f) => ({ ...f, questionId: toId(f.questionId) })) };
+  return toResult(result.data);
+}
+
+/**
+ * POST /quizzes/{quizId}/practice — a study-mode practice attempt: the quiz's
+ * questions drawn as a strict attempt would, without using strict attempts,
+ * deadlines or progress.
+ */
+export async function createPractice(quizId: string, ref: { courseId: string; versionId: string }): Promise<{ practiceId: string; questions: QuizQuestion[] }> {
+  const result = await api.POST('/api/quizzes/{quizId}/practice', {
+    params: { path: { quizId } },
+    body: { courseId: ref.courseId, versionId: ref.versionId },
+  });
+  if (!result.response.ok) fail(result, 'The practice quiz could not be started.');
+  const data = result.data as unknown as { practiceId?: RawId; questionRenderViews?: RawQuestion[] } | undefined;
+  return { practiceId: toId(data?.practiceId), questions: toQuestions(data?.questionRenderViews) };
+}
+
+/**
+ * POST …/practice/{practiceId}/submit — grades the practice attempt. The result
+ * shows only what the quiz's own after-submission settings allow, exactly as a
+ * strict submission. A practice attempt expires after 24 hours (410).
+ */
+export async function submitPractice(quizId: string, practiceId: string, answers: QuizAnswer[]): Promise<QuizResult> {
+  const result = await api.POST('/api/quizzes/{quizId}/practice/{practiceId}/submit', {
+    params: { path: { quizId, practiceId } },
+    body: { answers } as never,
+  });
+  if (result.response.status === 410)
+    throw new ApiError(410, 'This practice attempt has expired. Start the practice again.', result.error);
+  if (!result.response.ok) fail(result, 'Your answers could not be submitted.');
+  return toResult(result.data);
 }
 
 /** FormData from the questionnaire → the backend's answer union. */
@@ -142,7 +178,21 @@ export function toAnswers(questions: QuizQuestion[], form: FormData): QuizAnswer
   });
 }
 
-/** After a submission, refresh everything that shows progress. */
+/**
+ * After a practice submission, refresh study progress and practice results
+ * only: practice never changes strict progress, the current lesson or strict
+ * quiz state, so none of those are refetched.
+ */
+export function useAfterPracticeSubmit(courseId: string, versionId: string) {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: studyKeys.progress(courseId, versionId) }),
+      queryClient.invalidateQueries({ queryKey: studyKeys.quizResults(courseId, versionId) }),
+    ]);
+}
+
+/** After a strict submission, refresh everything that shows progress. */
 export function useAfterQuizSubmit() {
   const queryClient = useQueryClient();
   return () =>
