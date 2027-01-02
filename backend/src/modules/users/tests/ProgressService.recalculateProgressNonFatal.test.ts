@@ -80,6 +80,7 @@ function makeService() {
     updateProgress: vi.fn().mockResolvedValue({completed: true}),
   };
 
+  service.assertItemInCourseVersion = async () => undefined;
   service.validateItemStopEligibility = async () => undefined;
 
   // Only item in the course -> isCompleted, and 1/1 completed -> 100%.

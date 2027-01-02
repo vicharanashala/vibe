@@ -103,6 +103,7 @@ describe('stopItem non-fatal recalculation vs. a genuine MongoDB-level error', (
         return {completed: true};
       },
     };
+    service.assertItemInCourseVersion = async () => undefined;
     service.validateItemStopEligibility = async () => undefined;
     service.getNextItemInSequence = async () => null;
     service.getAllItemIds = async () => [ITEM_ID];

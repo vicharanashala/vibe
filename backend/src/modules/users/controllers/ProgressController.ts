@@ -379,7 +379,6 @@ Rejected for quizzes and other lesson types (400), lessons outside the course ve
       attemptId,
       isSkipped,
       seekForwardEnabled,
-      nextItemId,
       cohortId,
     } = body;
 
@@ -407,7 +406,6 @@ Rejected for quizzes and other lesson types (400), lessons outside the course ve
       attemptId,
       isSkipped,
       seekForwardEnabled,
-      nextItemId,
       cohortId
     );
   }

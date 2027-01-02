@@ -71,6 +71,7 @@ function makeService({
     findEnrollment: async () => ({_id: 'enrollment-1'}),
     updateProgressPercentById: vi.fn(),
   };
+  service.assertItemInCourseVersion = async () => undefined;
   service.validateItemStopEligibility = async () => undefined;
   service.getNextItemInSequence = async () => ({
     moduleId: MODULE_ID,

@@ -353,7 +353,9 @@ export class StopItemBody {
 
   @IsOptional()
   @JSONSchema({
-    description: 'Next item ID to proceed to after stopping',
+    description:
+      'Ignored. The server picks the next item; accepted so older clients keep working',
+    deprecated: true,
     type: 'string',
     example: "60d5ec49b3f1c8e4a8f8b8c8",
   })
