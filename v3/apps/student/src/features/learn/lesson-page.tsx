@@ -6,6 +6,7 @@ import {
   ArrowRightIcon,
   AudioLinesIcon,
   BadgeCheckIcon,
+  BookOpenIcon,
   CheckCircle2Icon,
   HandIcon,
   InfoIcon,
@@ -114,12 +115,13 @@ import {
   useCompleteItem,
   useCourseSettings,
   useLesson,
+  useStudyQuizResults,
   youtubeId,
   type DetectorSetting,
   type LessonItem,
   type LessonRef,
 } from './queries';
-import { TRACKS, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
+import { TRACKS, forcedTrack, syllabusForTrack, useCourseTrack, useFlatSyllabus, type Track } from './tracks';
 import { usePrimaryTouch } from '@/hooks/use-primary-touch';
 import {
   contentLockRefusal,
@@ -127,7 +129,7 @@ import {
   type LockedLevel,
 } from '@/features/content-lock/content-lock';
 import {
-  itemsForTrack,
+  courseModeOf,
   studyModeLevel,
   studyModeRefusal,
   type StudyModeSource,
@@ -138,7 +140,7 @@ import {
   type IncidentReportTarget,
   type ReportedIncident,
 } from './incident-reporter';
-import { useAfterQuizSubmit } from './quiz-api';
+import { useAfterPracticeSubmit, useAfterQuizSubmit } from './quiz-api';
 import { isLinearCourse, isOrderLocked } from './linear-progression';
 import { findNextLesson, type NextLesson } from './next-lesson';
 import { MODEL_CHECK_LABELS } from './proctoring/assets';
@@ -212,11 +214,17 @@ export function LessonPage({ track, ...ref }: LessonProps) {
     // Locked in both modes, so switching wouldn't help.
     return frame(<ContentLockedLesson lessonRef={ref} source={lockRefusal.source} />, true);
   }
+  // A strict link to a study-only lesson: a short notice, before anything that
+  // could start tracking or proctoring (the read itself moves nothing).
+  if (track === 'green' && lesson.isSuccess && lesson.data.strictMode?.enabled === false && lesson.data.studyMode?.allowed !== false) {
+    return frame(<StudyOnlyLesson lessonRef={ref} />, true);
+  }
   if (strictOnTouch) {
     return frame(
       <ContinueOnComputer
         lessonRef={ref}
-        studyAllowed={lesson.isSuccess && lesson.data.type !== 'QUIZ' && lesson.data.studyMode?.allowed !== false}
+        studyAllowed={lesson.isSuccess && lesson.data.studyMode?.allowed !== false}
+        isQuiz={lesson.data?.type === 'QUIZ'}
       />,
     );
   }
@@ -242,23 +250,25 @@ export function LessonPage({ track, ...ref }: LessonProps) {
     );
 
   const item = lesson.data!;
-  // Students get STUDY_MODE_QUIZ from the backend; instructors' study reads
-  // aren't refused, so the quiz case is caught here too.
-  if (track === 'blue' && item.type === 'QUIZ') return frame(<StrictOnlyQuiz lessonRef={ref} />);
-  const greenQuiz = track === 'green' && item.type === 'QUIZ';
-  if (!VIEWABLE.has(item.type) && !greenQuiz) {
+  // Students' study reads are refused by the backend where study mode is off;
+  // instructors' aren't, so that case is caught here too.
+  if (track === 'blue' && item.studyMode?.allowed === false)
+    return frame(<StudyModeDisabled lessonRef={ref} source={item.studyMode.source} />);
+  if (!VIEWABLE.has(item.type) && item.type !== 'QUIZ') {
     return frame(
       <Notice
         title={`${itemTypeMeta(item.type).label} lessons aren’t available here yet`}
         lessonRef={ref}
       >
         {track === 'blue'
-          ? 'Study mode is for watching and reading. Assessments are taken in strict mode on a computer.'
+          ? 'Study mode is for watching, reading and practising quizzes. Assessments are taken in strict mode on a computer.'
           : 'This version of the app can open videos and readings so far.'}
       </Notice>,
     );
   }
 
+  if (track === 'blue' && item.type === 'QUIZ')
+    return <BlueQuiz key={ref.itemId} lessonRef={ref} item={item} progress={progress} />;
   if (track === 'blue')
     return (
       <BlueLesson
@@ -1033,6 +1043,62 @@ function GreenQuiz({
 }
 
 /**
+ * Study-mode quiz: a practice attempt on any device, with no proctoring and no
+ * camera. It never uses strict attempts or moves strict progress, the current
+ * lesson or strict quiz state: a submission refreshes study progress only.
+ */
+function BlueQuiz({
+  lessonRef: ref,
+  item,
+  progress,
+}: {
+  lessonRef: LessonRef;
+  item: LessonItem;
+  progress: number;
+}) {
+  const navigate = useNavigate();
+  const afterPractice = useAfterPracticeSubmit(ref.courseId, ref.versionId);
+  const results = useStudyQuizResults(ref.courseId, ref.versionId);
+  const [answering, setAnswering] = useState(false);
+  const [lockedBy, setLockedBy] = useState<LockedLevel | null>(null);
+  const exit = () =>
+    navigate({
+      to: '/courses/$courseId/$versionId',
+      params: { courseId: ref.courseId, versionId: ref.versionId },
+    });
+
+  if (lockedBy) {
+    return (
+      <LessonFrame lessonRef={ref} track="blue" title={item.name} progress={progress} hideTrackSwitch>
+        <ContentLockedLesson lessonRef={ref} source={lockedBy} />
+      </LessonFrame>
+    );
+  }
+
+  return (
+    <LessonFrame
+      lessonRef={ref}
+      track="blue"
+      title={item.name}
+      progress={progress}
+      exitWarning={answering ? 'Your practice answers haven’t been submitted yet, so they’ll be lost.' : undefined}
+    >
+      <QuizRunner
+        mode="practice"
+        onAnsweringChange={setAnswering}
+        lessonRef={ref}
+        item={item}
+        practiceResult={results.data?.find((r) => r.quizId === ref.itemId)}
+        onPracticed={() => void afterPractice()}
+        onLocked={setLockedBy}
+        onPassed={exit}
+        onExit={exit}
+      />
+    </LessonFrame>
+  );
+}
+
+/**
  * Green-track feedback form: about the lesson just before it. Opening it starts
  * the item; sending answers (POST /quizzes/{item}/feedback/submit) then stopping
  * the item completes it and moves the student on, as the old frontend did.
@@ -1457,8 +1523,9 @@ function BlueLesson({
   // It does record study views (not strict progress) for study progress.
   const onPlayingChange = useStudyViewRecorder(ref, item);
   const version = useCourseVersion(ref.versionId);
-  // Study mode's Previous/Next skip quizzes: they're taken in strict mode only.
-  const items = itemsForTrack(useFlatSyllabus(version.data).items, 'blue');
+  // Study mode's Previous/Next skip lessons that aren't available in study mode.
+  const syllabus = useFlatSyllabus(version.data);
+  const items = syllabusForTrack(version.data, syllabus.items, 'blue').filter((i) => i.availableHere);
   const index = items.findIndex((i) => i._id === ref.itemId);
   const prev = index > 0 ? items[index - 1] : undefined;
   const next = index >= 0 ? items[index + 1] : undefined;
@@ -1656,6 +1723,8 @@ function LessonFrame({
   hideTrackSwitch?: boolean;
 }) {
   const other: Track = track === 'blue' ? 'green' : 'blue';
+  // A strict-only or study-only course has no other mode to switch to.
+  const singleMode = !!forcedTrack(courseModeOf(useCourseVersion(ref.versionId).data));
   const navigate = useNavigate();
   const [confirmExit, setConfirmExit] = useState(false);
   const [checkingDevice, setCheckingDevice] = useState(false);
@@ -1711,7 +1780,7 @@ function LessonFrame({
               <StethoscopeIcon />
             </Button>
           )}
-          {!hideTrackSwitch && (
+          {!hideTrackSwitch && !singleMode && (
             <Link
               to="/learn/$courseId/$versionId/$moduleId/$sectionId/$itemId"
               params={ref}
@@ -1982,13 +2051,33 @@ function StrictOnlyQuiz({ lessonRef: ref }: { lessonRef: LessonRef }) {
   );
 }
 
+/** A strict-mode link to a lesson the instructor offers in study mode only. */
+function StudyOnlyLesson({ lessonRef: ref }: { lessonRef: LessonRef }) {
+  return (
+    <LessonEmpty
+      icon={<BookOpenIcon />}
+      title="This lesson is in study mode"
+      action={
+        <SwitchModeLink lessonRef={ref} track="blue">
+          Open in study mode
+        </SwitchModeLink>
+      }
+    >
+      Your instructor offers this lesson in study mode only, so it isn’t part of
+      your strict progress.
+    </LessonEmpty>
+  );
+}
+
 /** Strict mode on a phone or tablet: it only runs on a computer. */
 function ContinueOnComputer({
   lessonRef: ref,
   studyAllowed,
+  isQuiz = false,
 }: {
   lessonRef: LessonRef;
   studyAllowed: boolean;
+  isQuiz?: boolean;
 }) {
   return (
     <LessonEmpty
@@ -1997,7 +2086,7 @@ function ContinueOnComputer({
       action={
         studyAllowed ? (
           <SwitchModeLink lessonRef={ref} track="blue">
-            Open in study mode
+            {isQuiz ? 'Practise in study mode' : 'Open in study mode'}
           </SwitchModeLink>
         ) : (
           <Link
@@ -2012,7 +2101,9 @@ function ContinueOnComputer({
     >
       Strict mode, where your progress counts, works only on a computer.
       {studyAllowed
-        ? ' You can still watch this lesson here in study mode; it won’t count towards your progress.'
+        ? isQuiz
+          ? ' You can still practise this quiz here in study mode; practice doesn’t use your attempts or count towards your progress.'
+          : ' You can still watch this lesson here in study mode; it won’t count towards your progress.'
         : ''}
     </LessonEmpty>
   );

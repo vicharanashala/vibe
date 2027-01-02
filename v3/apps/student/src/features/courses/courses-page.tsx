@@ -12,8 +12,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { enterClass, stagger } from '@/lib/motion';
 
-import { CourseCover, ProgressMeter, StudyProgressSummary, percentOf } from './course-ui';
-import { useEnrollments } from './queries';
+import { courseModeOf } from '@/features/study-mode/study-mode';
+
+import { CourseCover, ProgressMeter, StudyProgressSummary, percentOf, progressShown } from './course-ui';
+import { useCourseVersion, useEnrollments } from './queries';
 
 type Tab = 'active' | 'archived';
 
@@ -98,16 +100,12 @@ export function CoursesPage() {
                           {e.course.description && (
                             <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{e.course.description}</p>
                           )}
-                          <div className="mt-auto grid gap-2.5 pt-4">
-                            <ProgressMeter
-                              size="sm"
-                              tone="strict"
-                              label={pct >= 100 ? 'Completed' : 'Strict'}
-                              value={pct}
-                              ariaLabel={`${e.course.name} progress`}
-                            />
-                            <StudyProgressSummary courseId={e.courseId} versionId={e.courseVersionId} variant="compact" />
-                          </div>
+                          <CardProgress
+                            courseId={e.courseId}
+                            versionId={e.courseVersionId}
+                            name={e.course.name}
+                            pct={pct}
+                          />
                         </CardContent>
                       </Card>
                     </Link>
@@ -134,6 +132,24 @@ export function CoursesPage() {
           )}
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+/**
+ * A card's progress: strict and study progress, labelled apart, or only the
+ * one a strict-only or study-only course offers (the course mode is on the
+ * version, which the course page reuses from the cache).
+ */
+function CardProgress({ courseId, versionId, name, pct }: { courseId: string; versionId: string; name: string; pct: number }) {
+  const version = useCourseVersion(versionId);
+  const shown = progressShown(courseModeOf(version.data));
+  return (
+    <div className="mt-auto grid gap-2.5 pt-4">
+      {shown.strict && (
+        <ProgressMeter size="sm" tone="strict" label={pct >= 100 ? 'Completed' : 'Strict progress'} value={pct} ariaLabel={`${name} progress`} />
+      )}
+      {shown.study && <StudyProgressSummary courseId={courseId} versionId={versionId} variant="compact" />}
     </div>
   );
 }

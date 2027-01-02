@@ -15,6 +15,7 @@ import {
   Max,
   IsArray,
   IsInt,
+  IsDate,
 } from 'class-validator';
 import {JSONSchema} from 'class-validator-jsonschema';
 import {WatchTime} from '../transformers/WatchTime.js';
@@ -856,17 +857,78 @@ export class StudyViewResponse {
   recorded: boolean;
 }
 
+export class StudyQuizResultResponse {
+  @JSONSchema({description: 'ID of the quiz', type: 'string', readOnly: true})
+  @IsString()
+  quizId: string;
+
+  @JSONSchema({
+    description: 'Number of practice submissions',
+    type: 'integer',
+    readOnly: true,
+  })
+  @IsNumber()
+  submissions: number;
+
+  @JSONSchema({
+    description:
+      "Best practice score; left out when the quiz doesn't show the score after submission",
+    type: 'number',
+    readOnly: true,
+  })
+  @IsOptional()
+  @IsNumber()
+  bestScore?: number;
+
+  @JSONSchema({
+    description: 'Latest practice score; left out like bestScore',
+    type: 'number',
+    readOnly: true,
+  })
+  @IsOptional()
+  @IsNumber()
+  latestScore?: number;
+
+  @JSONSchema({
+    description: 'Maximum score; left out like bestScore',
+    type: 'number',
+    readOnly: true,
+  })
+  @IsOptional()
+  @IsNumber()
+  maxScore?: number;
+
+  @JSONSchema({
+    description: 'First practice submission',
+    type: 'string',
+    format: 'date-time',
+    readOnly: true,
+  })
+  @IsDate()
+  firstPracticedAt: Date;
+
+  @JSONSchema({
+    description: 'Latest practice submission',
+    type: 'string',
+    format: 'date-time',
+    readOnly: true,
+  })
+  @IsDate()
+  lastPracticedAt: Date;
+}
+
 export class StudyProgressResponse {
   @JSONSchema({
     description:
-      'Study-allowed videos and articles studied or completed in strict mode',
+      'Study-allowed videos, articles and quizzes studied or practised in study mode, or completed in strict mode',
     type: 'integer',
     readOnly: true,
   })
   studiedItems: number;
 
   @JSONSchema({
-    description: 'Visible videos and articles where study mode is allowed',
+    description:
+      'Visible videos, articles and quizzes where study mode is allowed',
     type: 'integer',
     readOnly: true,
   })
@@ -887,11 +949,22 @@ export class StudyProgressResponse {
     readOnly: true,
   })
   studiedItemIds: string[];
+
+  @JSONSchema({
+    description:
+      "The caller's study quiz results (practice only, never strict attempts)",
+    readOnly: true,
+  })
+  @IsArray()
+  @ValidateNested({each: true})
+  @Type(() => StudyQuizResultResponse)
+  quizResults: StudyQuizResultResponse[];
 }
 
 export const PROGRESS_VALIDATORS = [
   StudyViewBody,
   StudyViewResponse,
+  StudyQuizResultResponse,
   StudyProgressResponse,
   GetUserProgressParams,
   StartItemBody,

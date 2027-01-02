@@ -22,7 +22,7 @@ const item = (id: string, order: string, extra: Partial<SectionItem> = {}): Sect
 });
 
 /** Module m1 has sections s1 (a, b, c) and s2 (d); module m2 has s3 (e). Listed out of order on purpose. */
-function course(changes: Record<string, Partial<SectionItem>> = {}) {
+function course(changes: Record<string, Partial<SectionItem>> = {}, courseMode?: CourseVersion['courseMode']) {
   const lists: Record<string, SectionItem[]> = {
     s1: [item('c', '3', changes.c), item('a', '1', changes.a), item('b', '2', changes.b)],
     s2: [item('d', '1', changes.d)],
@@ -32,6 +32,7 @@ function course(changes: Record<string, Partial<SectionItem>> = {}) {
     _id: 'v',
     courseId: 'course',
     version: '1',
+    courseMode,
     modules: [
       { moduleId: 'm2', name: 'Two', order: '2', sections: [{ sectionId: 's3', name: 'S3', order: '1' }] },
       {
@@ -48,12 +49,16 @@ function course(changes: Record<string, Partial<SectionItem>> = {}) {
   return { version, loadItems: async (_module: string, section: string) => lists[section] };
 }
 
-function after(itemId: string, place: [string, string], options: { changes?: Record<string, Partial<SectionItem>>; linear?: boolean; current?: string } = {}) {
+function after(
+  itemId: string,
+  place: [string, string],
+  options: { changes?: Record<string, Partial<SectionItem>>; linear?: boolean; current?: string; courseMode?: CourseVersion['courseMode'] } = {},
+) {
   return findNextLesson({
     ref: { courseId: 'course', versionId: 'v', moduleId: place[0], sectionId: place[1], itemId },
     linear: options.linear ?? true,
     currentItemId: options.current ?? 'e',
-    ...course(options.changes),
+    ...course(options.changes, options.courseMode),
   }).then((next) => next && `${next.moduleId}/${next.sectionId}/${next.itemId}`);
 }
 
@@ -69,6 +74,19 @@ describe('findNextLesson', () => {
   it('skips hidden, instructor-locked and non-strict lessons', async () => {
     for (const change of [{ isHidden: true }, { isLocked: true }, { strictModeEnabled: false }])
       expect(await after('a', ['m1', 's1'], { changes: { b: change } })).toBe('m1/s1/c');
+  });
+
+  it('skips a study-only lesson: completing lesson 1 goes to lesson 3', async () => {
+    const studyOnly = { studyModeEnabled: true, strictModeEnabled: false };
+    expect(await after('a', ['m1', 's1'], { changes: { b: studyOnly } })).toBe('m1/s1/c');
+  });
+
+  it('follows the course mode over a lesson’s own setting', async () => {
+    // A strict-only course ignores a study-only lesson's own setting.
+    const studyOnly = { studyModeEnabled: true, strictModeEnabled: false };
+    expect(await after('a', ['m1', 's1'], { changes: { b: studyOnly }, courseMode: 'strict' })).toBe('m1/s1/b');
+    // A study-only course has no next strict lesson at all.
+    expect(await after('a', ['m1', 's1'], { courseMode: 'study' })).toBeNull();
   });
 
   it('opens an unfinished lesson only when the course allows it', async () => {
