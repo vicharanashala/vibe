@@ -39,5 +39,8 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     hookTimeout: 30000,
     globalSetup: ['./test/globalSetup.ts'],
+    // As in CI. Without it, the first token check in each file spends seconds
+    // looking for a Google Cloud project.
+    env: {GCLOUD_PROJECT: 'demo-test'},
   }
 });
