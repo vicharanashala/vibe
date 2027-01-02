@@ -243,3 +243,39 @@ describe('ProgressService.recoverOrphanedWatchTimes', () => {
     expect(calls.closed[0].id).toBe(good._id.toString());
   });
 });
+
+describe('isValidWatchTime - playback speeds and short watch', () => {
+  const tenMinVideo = {
+    ...VIDEO_ITEM,
+    details: {
+      startTime: '00:00:00',
+      endTime: '00:10:00',
+    },
+  };
+
+  const makeWatchTime = (durationSeconds: number) => {
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const end = new Date(start.getTime() + durationSeconds * 1000);
+    return {startTime: start, endTime: end} as any;
+  };
+
+  it('accepts a full watch at 1x speed (600s)', () => {
+    const {service} = makeService({orphans: []});
+    expect((service as any).isValidWatchTime(makeWatchTime(600), tenMinVideo)).toBe(true);
+  });
+
+  it('accepts a full watch at 1.5x speed (400s)', () => {
+    const {service} = makeService({orphans: []});
+    expect((service as any).isValidWatchTime(makeWatchTime(400), tenMinVideo)).toBe(true);
+  });
+
+  it('accepts a full watch at 2x speed (300s)', () => {
+    const {service} = makeService({orphans: []});
+    expect((service as any).isValidWatchTime(makeWatchTime(300), tenMinVideo)).toBe(true);
+  });
+
+  it('rejects when a student watches only a few seconds (10s)', () => {
+    const {service} = makeService({orphans: []});
+    expect((service as any).isValidWatchTime(makeWatchTime(10), tenMinVideo)).toBe(false);
+  });
+});

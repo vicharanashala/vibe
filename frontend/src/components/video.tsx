@@ -2480,37 +2480,54 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
             </div>
 
           {/* Next Lesson Button */}
-          {onNext && (
-            <div style={{
-              borderTop: '1px solid hsl(var(--border))',
-              paddingTop: '12px',
-              marginTop: '12px',
-              display: 'flex',
-              justifyContent: 'flex-end'
-            }}>
-              <Button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNext();
-                }}
-                disabled={isProgressUpdating}
-                className="shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 bg-gradient-to-r from-primary to-primary/90 hover:from-primary/90 hover:to-primary text-primary-foreground border-0"
-                size="lg"
-              >
-                {isProgressUpdating ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground mr-2" />
-                    Processing
-                  </>
-                ) : (
-                  <>
-                    Next Lesson
-                    <ChevronRight className="h-4 w-4 ml-2" />
-                  </>
-                )}
-              </Button>
-            </div>
-          )}
+          {onNext && (() => {
+            const effectiveStart = startTimeSeconds > 0 ? startTimeSeconds : 0;
+            const effectiveEnd = endTimeSeconds > 0 ? endTimeSeconds : duration;
+            const effectiveDuration = effectiveEnd - effectiveStart;
+            const watchedProgress = effectiveDuration > 0
+              ? (Math.max(currentTime, maxTime) - effectiveStart) / effectiveDuration
+              : 0;
+            const canProceedToNext = Boolean(
+              isAlreadyWatched ||
+              videoEnded ||
+              !linearProgressionEnabled ||
+              watchedProgress >= 0.95
+            );
+
+            return (
+              <div style={{
+                borderTop: '1px solid hsl(var(--border))',
+                paddingTop: '12px',
+                marginTop: '12px',
+                display: 'flex',
+                justifyContent: 'flex-end'
+              }}>
+                <Button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!canProceedToNext) return;
+                    onNext();
+                  }}
+                  disabled={isProgressUpdating || !canProceedToNext}
+                  title={!canProceedToNext ? "Watch at least 95% of the video to proceed to the next lesson" : undefined}
+                  className="shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 bg-gradient-to-r from-primary to-primary/90 hover:from-primary/90 hover:to-primary text-primary-foreground border-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  size="lg"
+                >
+                  {isProgressUpdating ? (
+                    <>
+                      <div className="animate-spin rounded-full h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground mr-2" />
+                      Processing
+                    </>
+                  ) : (
+                    <>
+                      Next Lesson
+                      <ChevronRight className="h-4 w-4 ml-2" />
+                    </>
+                  )}
+                </Button>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
