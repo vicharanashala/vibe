@@ -513,9 +513,12 @@ class AttemptService extends BaseService {
       metrics.remainingAttempts =
         quiz.details.maxAttempts === -1 ? -1 : metrics.remainingAttempts - 1;
       metrics.attempts.push({ attemptId: attemptObjectId });
+      // In the transaction: the first attempt creates this record in it, so an
+      // update from outside would not find the record and the attempt not count.
       const updatedMetrics = await this.userQuizMetricsRepository.update(
         metrics._id.toString(),
         metrics,
+        session,
       );
 
       //6. Return the attempt ID
