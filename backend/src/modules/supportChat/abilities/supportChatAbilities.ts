@@ -54,6 +54,7 @@ export function setupSupportChatAbilities(
     const courseBounded = { courseId: enrollment.courseId };
     can(SupportChatActions.ViewQueue, 'SupportQuestion', courseBounded);
     can(SupportChatActions.Respond, 'SupportQuestion', courseBounded);
+    can(SupportChatActions.ManageFAQ, 'SupportFAQ');
   });
 }
 
