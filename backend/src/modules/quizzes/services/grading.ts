@@ -88,7 +88,7 @@ export async function drawQuizQuestions(
 /**
  * Grades `answers` against the questions drawn for an attempt. Peer
  * (STUDENT_GENERATED) questions are ungraded; every graded question must be
- * answered for a pass. Moved unchanged from AttemptService._grade.
+ * answered for a pass.
  */
 export async function gradeAnswers(
   quiz: QuizItem,
@@ -100,58 +100,56 @@ export async function gradeAnswers(
   let totalScore = 0;
   let totalMaxScore = 0;
 
-  // Phase 3: peer-contributed (STUDENT_GENERATED) questions are ungraded.
-  // Pre-compute their ids so we can skip them everywhere below.
-  const peerQuestionIds = new Set(
-    questionDetails
-      .filter(qd => qd.source === 'STUDENT_GENERATED')
-      .map(qd => qd.questionId.toString()),
-  );
+  // Grading is driven by the attempt's own questions: each graded (non-peer)
+  // question is scored at most once, from the answer submitted for it.
+  // Answers for questions outside the attempt are never graded.
+  const answersByQuestionId = new Map<string, IQuestionAnswer>();
+  for (const answer of answers ?? []) {
+    const id = answer?.questionId?.toString();
+    if (id && !answersByQuestionId.has(id)) {
+      answersByQuestionId.set(id, answer);
+    }
+  }
 
-  // Calculate totalMaxScore from graded questions in the attempt only
+  let requiredAnswerCount = 0;
+  let answeredCount = 0;
   for (const questionDetail of questionDetails) {
+    // Peer-contributed questions are ungraded.
     if (questionDetail.source === 'STUDENT_GENERATED') continue;
+    requiredAnswerCount++;
+    const questionId = questionDetail.questionId.toString();
     const question = (await questionService.getById(
-      questionDetail.questionId.toString(),
+      questionId,
       true,
     )) as BaseQuestion;
     totalMaxScore +=
       typeof question.points === 'number' && question.points > 0
         ? question.points
         : 1;
-  }
 
-  // Now grade only the answered, graded (non-peer) questions
-  for (const answer of answers) {
-    if (peerQuestionIds.has(answer.questionId.toString())) continue;
-    const question = (await questionService.getById(
-      answer.questionId.toString(),
-      true,
-    )) as BaseQuestion;
+    const answer = answersByQuestionId.get(questionId);
+    if (!answer) continue;
+    answeredCount++;
 
     // to get selected answers in text
     const selectedAnswerTexts = getSelectedItemTexts(question, answer.answer);
-
-    //Find parameter map for the question
-    const questionDetail = questionDetails.find(
-      qd => qd.questionId.toString() === answer.questionId.toString(),
-    );
-    const parameterMap = questionDetail?.parameterMap;
     const feedback: IQuestionAnswerFeedback = await new QuestionProcessor(
       question,
-    ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
+    ).grade(
+      answer.answer,
+      quiz,
+      questionDetail.parameterMap,
+      selectedAnswerTexts,
+    );
     const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
     feedbacks.push(res as IQuestionAnswerFeedback);
     totalScore += feedback.score;
   }
 
-  // Completion check: every graded (non-peer) question must have an answer.
-  // Peer-contributed questions are optional and don't affect completion.
-  const requiredAnswerCount = questionDetails.length - peerQuestionIds.size;
-  const submittedNonPeerAnswers = answers.filter(
-    a => !peerQuestionIds.has(a.questionId.toString()),
-  ).length;
-  if (submittedNonPeerAnswers !== requiredAnswerCount) {
+  // Completion check: every graded (non-peer) question in the attempt must
+  // have an answer. Peer-contributed questions are optional and don't affect
+  // completion.
+  if (answeredCount !== requiredAnswerCount) {
     return {
       gradingStatus: 'FAILED',
       overallFeedback: feedbacks,

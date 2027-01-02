@@ -526,6 +526,24 @@ describe('Practice quizzes', () => {
       expect(strict.body.questionRenderViews).toHaveLength(5);
     }, 120000);
 
+    it('scores a question once however often it is answered', async () => {
+      await seedCourse();
+      const quiz = await addQuiz();
+      const {token} = await enroll();
+      const start = await startPractice(quiz, token).expect(ok(200));
+      const doc = await practiceDoc(start.body.practiceId);
+      const [first] = await answersFor(doc as any, 5);
+      const res = await as(
+        request(app).post(
+          `/quizzes/${quiz}/practice/${start.body.practiceId}/submit`,
+        ),
+        token,
+      )
+        .send({answers: Array(5).fill(first)})
+        .expect(ok(200));
+      expect(res.body).toMatchObject({gradingStatus: 'FAILED', totalScore: 1});
+    }, 120000);
+
     it('leaves out the peer question a strict attempt adds, and records no peer response', async () => {
       await seedCourse();
       const video = await addVideo();
