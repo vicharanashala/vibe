@@ -10,6 +10,7 @@ const TYPES = {
   QuestionBankService: Symbol.for('QuestionBankService'),
   QuizService: Symbol.for('QuizService'),
   ProgressService: Symbol.for('ProgressService'),
+  PracticeService: Symbol.for('PracticeService'),
 
   //Repositories
   QuestionRepo: Symbol.for('QuestionRepo'),
@@ -19,6 +20,7 @@ const TYPES = {
   SubmissionRepo: Symbol.for('SubmissionRepo'),
   UserQuizMetricsRepo: Symbol.for('UserQuizMetricsRepo'),
   FeedbackRepo: Symbol.for('FeedbackRepo'),
+  PracticeAttemptRepo: Symbol.for('PracticeAttemptRepo'),
 };
 
 export {TYPES as QUIZZES_TYPES};

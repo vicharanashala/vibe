@@ -47,6 +47,8 @@ export interface CourseSection {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the module. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported to teachers). */
+  noModeAvailable?: boolean;
 }
 
 export interface CourseModule {
@@ -62,6 +64,8 @@ export interface CourseModule {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null means open unless a section or lesson says otherwise. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported to teachers). */
+  noModeAvailable?: boolean;
   sections: CourseSection[];
 }
 
@@ -71,6 +75,8 @@ export interface CourseVersion {
   version: string;
   description?: string;
   versionStatus?: 'active' | 'archived';
+  /** Which modes the course is offered in; missing means both (see courseModeOf). */
+  courseMode?: 'both' | 'strict' | 'study';
   modules: CourseModule[];
   totalItems?: number;
   itemCounts?: Partial<Record<'VIDEO' | 'QUIZ' | 'BLOG' | 'PROJECT' | 'FEEDBACK', number>>;
@@ -92,6 +98,8 @@ export interface SectionItem {
   strictModeEnabled?: boolean | null;
   /** Own lock setting; absent/null inherits from the section. */
   isLocked?: boolean | null;
+  /** Saved in neither study nor strict mode (legacy data, reported by the backend). */
+  noModeAvailable?: boolean;
 }
 
 export interface ProgressPercentage {
@@ -243,8 +251,9 @@ export interface FaceReference {
  * `courseId`/`versionId` -- through `itemId`'s own override when supplied,
  * else the course-wide setting (resolveProctoringDetectors' precedence).
  */
-export function useFaceReference(courseId: string, versionId: string, itemId?: string) {
+export function useFaceReference(courseId: string, versionId: string, itemId?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: courseKeys.faceReference(courseId, versionId, itemId),
     queryFn: async () =>
       unwrap(

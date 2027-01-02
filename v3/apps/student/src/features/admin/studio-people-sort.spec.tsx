@@ -71,13 +71,13 @@ describe('sorting People', () => {
     const { router } = renderApp(`${base}?tab=people`);
     await screen.findByText('name69@example.com');
 
-    await user.click(screen.getByRole('button', { name: 'Progress' }));
+    await user.click(screen.getByRole('button', { name: 'Strict progress' }));
     await waitFor(async () => expect(await firstRowEmail()).toMatch(/zoya|aarav|meera/));
     expect(tableCalls().at(-1)).toMatchObject({ sortBy: 'progress', sortOrder: 'desc', page: 1 });
     expect(router.state.location.search).toMatchObject({ tab: 'people', sort: 'progress', order: 'desc' });
-    expect(screen.getByRole('columnheader', { name: /Progress/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /Strict progress/ })).toHaveAttribute('aria-sort', 'descending');
 
-    await user.click(screen.getByRole('button', { name: 'Progress' }));
+    await user.click(screen.getByRole('button', { name: 'Strict progress' }));
     await waitFor(() => expect(tableCalls().at(-1)).toMatchObject({ sortBy: 'progress', sortOrder: 'asc' }));
 
     await user.click(screen.getByRole('button', { name: /Person/ }));

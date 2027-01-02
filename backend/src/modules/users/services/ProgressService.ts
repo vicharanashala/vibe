@@ -1,6 +1,7 @@
 import {Item, ItemsGroup} from '#courses/classes/transformers/Item.js';
 import {COURSES_TYPES} from '#courses/types.js';
 import {ContentLockService} from '#courses/services/ContentLockService.js';
+import {locateItem} from '#courses/utils/locateItem.js';
 import {BaseService} from '#root/shared/classes/BaseService.js';
 import {ICourseRepository} from '#root/shared/database/interfaces/ICourseRepository.js';
 import {IItemRepository} from '#root/shared/database/interfaces/IItemRepository.js';
@@ -959,22 +960,32 @@ class ProgressService extends BaseService {
     );
   }
 
+  /**
+   * Whether the item is in strict mode, placed on the server from its
+   * ItemsGroup (locateItem) rather than from the request's module/section ids
+   * (`moduleId`/`sectionId` are kept for the callers' signature only). In
+   * strict mode, from `default` or the course mode, when it can't be placed.
+   */
   private async isItemStrictModeEnabled(
     courseVersion: ICourseVersion | null | undefined,
-    moduleId: string,
-    sectionId: string,
+    _moduleId: string,
+    _sectionId: string,
     itemId: string,
   ): Promise<boolean> {
-    const mod = courseVersion?.modules?.find(
-      m => m.moduleId?.toString() === moduleId,
-    );
-    const sec = mod?.sections?.find(s => s.sectionId?.toString() === sectionId);
-    const itemsGroup =
-      sec?.itemsGroupId && this.itemRepo?.readItemsGroup
-        ? await this.itemRepo.readItemsGroup(sec.itemsGroupId.toString())
+    const place =
+      this.itemRepo?.findItemsGroupByItemId && this.courseRepo
+        ? await locateItem(
+            {itemRepo: this.itemRepo, courseRepo: this.courseRepo},
+            itemId,
+            courseVersion,
+          )
         : null;
-    const ref = itemsGroup?.items?.find(i => i._id?.toString() === itemId);
-    return resolveStrictMode(ref, sec, mod).enabled;
+    return resolveStrictMode(
+      place?.ref,
+      place?.section,
+      place?.module,
+      (place?.version ?? courseVersion)?.courseMode,
+    ).enabled;
   }
 
   public async getNextItemInSequence(
@@ -1022,7 +1033,12 @@ class ProgressService extends BaseService {
       for (let i = currentItemIndex + 1; i < rawVisibleItems.length; i++) {
         const candidate = rawVisibleItems[i];
         if (
-          resolveStrictMode(candidate, currentSection, currentModule).enabled
+          resolveStrictMode(
+            candidate,
+            currentSection,
+            currentModule,
+            courseVersion.courseMode,
+          ).enabled
         ) {
           return {
             moduleId,
@@ -1054,7 +1070,7 @@ class ProgressService extends BaseService {
             (i: any) =>
               !i.isHidden &&
               !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
+              resolveStrictMode(i, sec, mod, courseVersion.courseMode).enabled,
           )
           .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
         if (strictItems.length > 0) {
@@ -1119,7 +1135,12 @@ class ProgressService extends BaseService {
       for (let i = currentItemIndex - 1; i >= 0; i--) {
         const candidate = rawVisibleItems[i];
         if (
-          resolveStrictMode(candidate, currentSection, currentModule).enabled
+          resolveStrictMode(
+            candidate,
+            currentSection,
+            currentModule,
+            courseVersion.courseMode,
+          ).enabled
         ) {
           return {
             moduleId,
@@ -1156,7 +1177,7 @@ class ProgressService extends BaseService {
             (i: any) =>
               !i.isHidden &&
               !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
+              resolveStrictMode(i, sec, mod, courseVersion.courseMode).enabled,
           )
           .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
         if (strictItems.length > 0) {
@@ -1169,7 +1190,8 @@ class ProgressService extends BaseService {
         if (
           !emptySectionFallback &&
           rawItems.length === 0 &&
-          resolveStrictMode(undefined, sec, mod).enabled
+          resolveStrictMode(undefined, sec, mod, courseVersion.courseMode)
+            .enabled
         ) {
           emptySectionFallback = {
             moduleId: mod.moduleId.toString(),
@@ -1250,7 +1272,7 @@ class ProgressService extends BaseService {
             (i: any) =>
               !i.isHidden &&
               !i.isDeleted &&
-              resolveStrictMode(i, sec, mod).enabled,
+              resolveStrictMode(i, sec, mod, courseVersion.courseMode).enabled,
           )
           .sort((a, b) => (a.order || '').localeCompare(b.order || ''));
         if (strictItems.length > 0) {
@@ -5395,7 +5417,11 @@ class ProgressService extends BaseService {
 
         for (const item of group.items) {
           if (item.isHidden) continue; // skip hidden items
-          if (!resolveStrictMode(item, section, module).enabled) continue;
+          if (
+            !resolveStrictMode(item, section, module, courseVersion.courseMode)
+              .enabled
+          )
+            continue;
           moduleItemIds.push(item._id.toString());
         }
       }

@@ -5,6 +5,7 @@ import {
   ChevronsUpDownIcon,
   InfoIcon,
   MailPlusIcon,
+  PencilIcon,
   SearchIcon,
   UsersIcon,
   XIcon,
@@ -21,6 +22,7 @@ import { useDebounceValue } from 'usehooks-ts';
 
 import { GeneratedAvatar } from '@/components/generated-art';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -46,7 +48,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   InputGroup,
@@ -74,6 +76,18 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import {
+  canBeAddedToCohort,
+  canBeAssignedCohorts,
+  startedWithoutCohort,
+  useCohortOptions,
+  useCohortRights,
+} from './cohort-api';
+import {
+  AddToCohortDialog,
+  AssignCohortsDialog,
+  CohortSelect,
+} from './cohort-dialogs';
+import {
   DEFAULT_PEOPLE_SORT,
   nextSort,
   SORT_OPTIONS,
@@ -83,6 +97,7 @@ import {
 import {
   useCourseEnrollmentsPage,
   useInviteUser,
+  type CourseEnrollment,
   type PeopleSortBy,
 } from './queries';
 import { ErrorText, formatDate, RoleBadge } from './studio-ui';
@@ -97,6 +112,8 @@ export function CoursePeople({
   onInviteOpenChange,
   sort = DEFAULT_PEOPLE_SORT,
   onSortChange,
+  cohort: pickedCohort = '',
+  onCohortChange,
 }: {
   courseId: string;
   versionId: string;
@@ -105,12 +122,34 @@ export function CoursePeople({
   /** Whole-course order, done by the backend (it lives in the URL). */
   sort?: PeopleSort;
   onSortChange: (sort: PeopleSort) => void;
+  /** Show only this cohort's students; empty means everyone. */
+  cohort?: string;
+  onCohortChange: (cohortId: string) => void;
 }) {
+  const cohorts = useCohortOptions(versionId);
+  const { canManage, canAddStudents } = useCohortRights(versionId);
+  // A cohort that was just deleted is no longer a filter.
+  const cohort = cohorts.some((c) => c.id === pickedCohort) ? pickedCohort : '';
   const [query, setQuery] = useState('');
-  const [role, setRole] = useState<RoleFilter>('all');
+  const [role, setRole] = useState<RoleFilter>(pickedCohort ? 'STUDENT' : 'all');
   const [page, setPage] = useState(1);
   const [search] = useDebounceValue(query.trim(), 300);
-  useEffect(() => setPage(1), [search, role, sort.by, sort.order]);
+  useEffect(() => setPage(1), [search, role, cohort, sort.by, sort.order]);
+  /** Students without a cohort that were ticked, by enrolment id; kept while searching and paging. */
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [assigning, setAssigning] = useState<CourseEnrollment | null>(null);
+
+  // Only students are in a cohort, so filtering by one shows the students, and
+  // looking at everyone or at instructors clears the filter.
+  function pickCohort(cohortId: string) {
+    onCohortChange(cohortId);
+    if (cohortId) setRole('STUDENT');
+  }
+  function pickRole(next: RoleFilter) {
+    setRole(next);
+    if (next !== 'STUDENT') onCohortChange('');
+  }
 
   const enrollments = useCourseEnrollmentsPage(courseId, versionId, {
     page,
@@ -119,6 +158,7 @@ export function CoursePeople({
       role === 'all' ? undefined : role === 'STUDENT' ? 'STUDENT' : 'OTHER',
     sortBy: sort.by,
     sortOrder: sort.order,
+    cohort: cohort || undefined,
   });
   const sortBy = (by: PeopleSortBy) => onSortChange(nextSort(sort, by));
   // Whole-course counts for the tabs. A limit of 1, since only the totals matter.
@@ -139,12 +179,16 @@ export function CoursePeople({
         }
       : null;
   const shown = enrollments.data?.enrollments ?? [];
+  const hasCohorts = cohorts.length > 0;
+  const canAdd = (e: CourseEnrollment) => hasCohorts && canAddStudents && canBeAddedToCohort(e);
+  const addable = shown.filter(canAdd).map((e) => e.id as string);
+  const allTicked = addable.length > 0 && addable.every((id) => ticked.includes(id));
   const totalPages = enrollments.data?.totalPages ?? 1;
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={role} onValueChange={(v) => setRole(v as RoleFilter)}>
+        <Tabs value={role} onValueChange={(v) => pickRole(v as RoleFilter)}>
           <TabsList>
             <TabsTrigger value="all">
               All{' '}
@@ -227,6 +271,36 @@ export function CoursePeople({
         </div>
       </div>
 
+      {hasCohorts && (
+        <div className="mt-3 flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2">
+          <CohortSelect
+            aria-label="Show cohort"
+            className="max-w-full"
+            value={cohort}
+            onChange={pickCohort}
+            cohorts={cohorts}
+            emptyLabel="All cohorts"
+          />
+          {cohort && enrollments.data && !search && (
+            <span className="text-sm text-muted-foreground tabular-nums" role="status">
+              {enrollments.data.total.toLocaleString()}{' '}
+              {enrollments.data.total === 1 ? 'student' : 'students'} in this cohort
+            </span>
+          )}
+          {ticked.length > 0 && (
+            <span className="ml-auto flex items-center gap-2 text-sm">
+              <span className="tabular-nums">{ticked.length} selected</span>
+              <Button variant="ghost" size="sm" onClick={() => setTicked([])}>
+                Clear
+              </Button>
+              <Button size="sm" onClick={() => setAdding(true)}>
+                Add to cohort
+              </Button>
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="mt-4">
         {enrollments.isPending && <Skeleton className="h-48 rounded-2xl" />}
         {enrollments.isError && <ErrorText error={enrollments.error} />}
@@ -254,6 +328,20 @@ export function CoursePeople({
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
+                  {addable.length > 0 && (
+                    <TableHead className="w-8 pl-4">
+                      <Checkbox
+                        aria-label="Select all students on this page who can be added to a cohort"
+                        checked={allTicked}
+                        onCheckedChange={(on) =>
+                          setTicked((prev) => {
+                            const others = prev.filter((id) => !addable.includes(id));
+                            return on ? [...others, ...addable] : others;
+                          })
+                        }
+                      />
+                    </TableHead>
+                  )}
                   <SortHead
                     by="name"
                     sort={sort}
@@ -263,6 +351,7 @@ export function CoursePeople({
                     Person
                   </SortHead>
                   <TableHead>Role</TableHead>
+                  {hasCohorts && <TableHead>Cohort</TableHead>}
                   <SortHead
                     by="progress"
                     sort={sort}
@@ -270,7 +359,7 @@ export function CoursePeople({
                     className="hidden md:table-cell"
                     hint={
                       <Hint
-                        label="Progress"
+                        label="Strict progress"
                         text="Lessons completed in strict mode. This is the course progress used for completion and certificates."
                       />
                     }
@@ -279,16 +368,17 @@ export function CoursePeople({
                       className="size-2 rounded-full bg-emerald-500"
                       aria-hidden
                     />
-                    Progress
+                    Strict progress
                   </SortHead>
                   <TableHead className="hidden md:table-cell">
                     <HeadWithHint
-                      label="Study"
+                      label="Study progress"
                       dot="bg-sky-500"
-                      hint="Videos and articles the student studied in study mode or completed in strict mode. Doesn’t count towards completion."
+                      hint="Lessons the student studied or practised in study mode, or completed in strict mode, out of those study mode offers. Doesn’t count towards completion."
                     />
                   </TableHead>
-                  <TableHead className="hidden xl:table-cell">Status</TableHead>
+                  {/* Everyone listed is active; with cohorts shown, the room goes to those. */}
+                  {!hasCohorts && <TableHead className="hidden xl:table-cell">Status</TableHead>}
                   <SortHead
                     by="enrollmentDate"
                     sort={sort}
@@ -302,8 +392,23 @@ export function CoursePeople({
               </TableHeader>
               <TableBody>
                 {shown.map((e, i) => (
-                  <TableRow key={`${e.user._id}:${e.role}`} className={enterClass} style={stagger(i)}>
-                    <TableCell className="pl-4">
+                  <TableRow key={`${e.user._id}:${e.role}:${e.cohortId ?? ''}`} className={enterClass} style={stagger(i)}>
+                    {addable.length > 0 && (
+                      <TableCell className="pl-4">
+                        {canAdd(e) && (
+                          <Checkbox
+                            aria-label={`Select ${e.user.firstName} ${e.user.lastName ?? ''}`.trim()}
+                            checked={ticked.includes(e.id as string)}
+                            onCheckedChange={(on) =>
+                              setTicked((prev) =>
+                                on ? [...prev, e.id as string] : prev.filter((id) => id !== e.id),
+                              )
+                            }
+                          />
+                        )}
+                      </TableCell>
+                    )}
+                    <TableCell className={cn('pl-4', hasCohorts && 'max-w-64')}>
                       <div className="flex items-center gap-3">
                         <GeneratedAvatar seed={e.user._id} size={30} />
                         <div className="min-w-0">
@@ -319,6 +424,19 @@ export function CoursePeople({
                     <TableCell>
                       <RoleBadge role={e.role} />
                     </TableCell>
+                    {hasCohorts && (
+                      <TableCell className="max-w-44 min-w-32 break-words whitespace-normal text-muted-foreground">
+                        {e.role === 'STUDENT' ? (
+                          (e.cohortName ?? 'No cohort')
+                        ) : (
+                          <StaffCohorts
+                            enrollment={e}
+                            cohorts={cohorts}
+                            onEdit={canManage && canBeAssignedCohorts(e) ? () => setAssigning(e) : undefined}
+                          />
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell className="hidden md:table-cell">
                       {e.role === 'STUDENT' ? (
                         <div className="flex w-28 items-center gap-2">
@@ -339,7 +457,7 @@ export function CoursePeople({
                       {e.role === 'STUDENT' && e.studyProgress ? (
                         <div
                           className="flex w-28 items-center gap-2"
-                          title={`${e.studyProgress.studiedItems} of ${e.studyProgress.totalItems} videos & articles`}
+                          title={`${e.studyProgress.studiedItems} of ${e.studyProgress.totalItems} lessons in study mode`}
                         >
                           <Progress
                             value={e.studyProgress.percentStudied}
@@ -354,9 +472,11 @@ export function CoursePeople({
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground capitalize xl:table-cell">
-                      {e.status.toLowerCase()}
-                    </TableCell>
+                    {!hasCohorts && (
+                      <TableCell className="hidden text-muted-foreground capitalize xl:table-cell">
+                        {e.status.toLowerCase()}
+                      </TableCell>
+                    )}
                     <TableCell className="hidden pr-4 text-right whitespace-nowrap text-muted-foreground sm:table-cell">
                       {formatDate(e.enrollmentDate)}
                     </TableCell>
@@ -365,7 +485,7 @@ export function CoursePeople({
                 {shown.length === 0 && (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={6 + (hasCohorts ? 1 : 0)}
                       className="py-8 text-center text-muted-foreground"
                     >
                       No one matches.
@@ -375,6 +495,12 @@ export function CoursePeople({
               </TableBody>
             </Table>
           </div>
+        )}
+        {hasCohorts && canAddStudents && shown.some(startedWithoutCohort) && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            Students with “No cohort” who have already started can’t be added to one, because their progress would stop
+            counting.
+          </p>
         )}
         {totalPages > 1 && (
           <div className="mt-3 flex items-center justify-end gap-2">
@@ -406,8 +532,63 @@ export function CoursePeople({
         versionId={versionId}
         open={inviteOpen}
         onOpenChange={onInviteOpenChange}
+        initialCohort={cohort}
       />
+      {adding && (
+        <AddToCohortDialog
+          courseId={courseId}
+          versionId={versionId}
+          enrollmentIds={ticked}
+          cohorts={cohorts}
+          onClose={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            setTicked([]);
+          }}
+        />
+      )}
+      {assigning && (
+        <AssignCohortsDialog
+          courseId={courseId}
+          versionId={versionId}
+          instructor={assigning}
+          cohorts={cohorts}
+          onClose={() => setAssigning(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/** The cohorts an instructor sees, with a button to change them for those who may. */
+function StaffCohorts({
+  enrollment,
+  cohorts,
+  onEdit,
+}: {
+  enrollment: CourseEnrollment;
+  cohorts: { id: string; name: string }[];
+  onEdit?: () => void;
+}) {
+  const assigned = canBeAssignedCohorts(enrollment) ? (enrollment.assignedCohortIds ?? []) : [];
+  const names = cohorts.filter((c) => assigned.includes(c.id)).map((c) => c.name);
+  // Assigned only to cohorts that were deleted since (or that the viewer can't see).
+  const label = assigned.length === 0 ? 'All cohorts' : names.join(', ') || 'Other cohorts';
+  return (
+    <span className="flex items-center gap-1">
+      <span className="min-w-0">{label}</span>
+      {onEdit && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0"
+          aria-label={`Change cohorts for ${enrollment.user.firstName}`}
+          onClick={onEdit}
+        >
+          <PencilIcon className="size-3.5" aria-hidden />
+        </Button>
+      )}
+    </span>
   );
 }
 
@@ -419,17 +600,27 @@ export function InviteDialog({
   versionId,
   open,
   onOpenChange,
+  initialCohort = '',
 }: {
   courseId: string;
   versionId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The cohort People is showing, picked to start with. */
+  initialCohort?: string;
 }) {
+  const cohorts = useCohortOptions(versionId);
+  const { canInviteToAll } = useCohortRights(versionId);
   const invite = useInviteUser();
   const [emails, setEmails] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
   const [role, setRole] = useState<'STUDENT' | 'INSTRUCTOR'>('STUDENT');
   const [draftError, setDraftError] = useState('');
+  /** Null until they choose, so the starting choice can follow the People filter. */
+  const [chosenCohort, setChosenCohort] = useState<string | null>(null);
+  const [cohortError, setCohortError] = useState('');
+  const cohortId = chosenCohort ?? (initialCohort || (cohorts.length === 1 ? cohorts[0].id : ''));
+  const mustPickCohort = cohorts.length > 0 && (role === 'STUDENT' || !canInviteToAll);
 
   /** Moves valid addresses from `text` into the chip list; returns them, or null if any are invalid. */
   function take(text: string): string[] | null {
@@ -465,6 +656,8 @@ export function InviteDialog({
       setEmails([]);
       setDraft('');
       setDraftError('');
+      setChosenCohort(null);
+      setCohortError('');
       invite.reset();
     }
   }
@@ -478,8 +671,12 @@ export function InviteDialog({
       setDraftError('Add at least one email.');
       return;
     }
+    if (mustPickCohort && !cohortId) {
+      setCohortError('Choose a cohort.');
+      return;
+    }
     invite.mutate(
-      { courseId, versionId, emails: all, role },
+      { courseId, versionId, emails: all, role, cohortId: cohortId || undefined },
       {
         onSuccess: () => {
           toast.success(
@@ -505,7 +702,10 @@ export function InviteDialog({
             <FieldLabel id="invite-as">Invite as</FieldLabel>
             <Tabs
               value={role}
-              onValueChange={(v) => setRole(v as 'STUDENT' | 'INSTRUCTOR')}
+              onValueChange={(v) => {
+                setRole(v as 'STUDENT' | 'INSTRUCTOR');
+                setCohortError('');
+              }}
             >
               <TabsList aria-labelledby="invite-as" className="w-full">
                 <TabsTrigger value="STUDENT">Student</TabsTrigger>
@@ -513,6 +713,33 @@ export function InviteDialog({
               </TabsList>
             </Tabs>
           </Field>
+          {cohorts.length > 0 && (
+            <Field data-invalid={!!cohortError || undefined}>
+              <FieldLabel htmlFor="invite-cohort">Cohort</FieldLabel>
+              <CohortSelect
+                id="invite-cohort"
+                value={cohortId}
+                onChange={(id) => {
+                  setChosenCohort(id);
+                  setCohortError('');
+                }}
+                cohorts={cohorts}
+                emptyLabel={mustPickCohort ? 'Choose a cohort' : 'All cohorts'}
+                aria-invalid={!!cohortError || undefined}
+              />
+              {cohortError ? (
+                <FieldError>{cohortError}</FieldError>
+              ) : (
+                <FieldDescription>
+                  {role === 'STUDENT'
+                    ? 'Everyone in this invite joins this cohort.'
+                    : cohortId
+                      ? 'They see only the students in this cohort.'
+                      : 'They see every student in the course.'}
+                </FieldDescription>
+              )}
+            </Field>
+          )}
           <Field>
             <FieldLabel htmlFor="invite-emails">Emails</FieldLabel>
             <div className="flex min-h-24 flex-wrap content-start gap-1.5 rounded-lg border border-input bg-card p-2 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
