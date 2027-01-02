@@ -32,6 +32,11 @@ export function setupAnomalyAbilities(
     const courseBounded = { courseId: enrollment.courseId };
     const versionBounded = { courseId: enrollment.courseId, versionId: enrollment.versionId };
 
+    // Anyone taking the course reports their own proctoring incidents.
+    if (enrollment.status !== 'INACTIVE') {
+      can(AnomalyActions.Create, 'Anomaly', versionBounded);
+    }
+
     switch (enrollment.role) {
       case 'STUDENT':
         break;
