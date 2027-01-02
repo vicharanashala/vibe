@@ -544,6 +544,58 @@ describe('Practice quizzes', () => {
       expect(res.body).toMatchObject({gradingStatus: 'FAILED', totalScore: 1});
     }, 120000);
 
+    it('leaves written answers ungraded, as nobody reviews practice', async () => {
+      await seedCourse();
+      const mixed = await addQuiz({questions: 2});
+      const essayOnly = await addQuiz({questions: 1});
+      const {token} = await enroll();
+      const submit = async (quiz: string) => {
+        const start = await startPractice(quiz, token).expect(ok(200));
+        const doc = await practiceDoc(start.body.practiceId);
+        const answers = await answersFor(doc as any, 2);
+        // The first question drawn becomes a written one.
+        await (
+          await db.getCollection('questions')
+        ).updateOne({_id: new ObjectId(answers[0].questionId)}, {
+          $set: {type: 'DESCRIPTIVE', solutionText: 'Model answer'},
+        } as any);
+        const res = await as(
+          request(app).post(
+            `/quizzes/${quiz}/practice/${start.body.practiceId}/submit`,
+          ),
+          token,
+        )
+          .send({
+            answers: [
+              {
+                ...answers[0],
+                questionType: 'DESCRIPTIVE',
+                answer: {answerText: 'Mine'},
+              },
+              ...answers.slice(1),
+            ],
+          })
+          .expect(ok(200));
+        return res.body;
+      };
+
+      const graded = await submit(mixed);
+      expect(graded).toMatchObject({
+        gradingStatus: 'PASSED',
+        totalScore: 1,
+        totalMaxScore: 1,
+      });
+      expect(graded.overallFeedback[0]).toMatchObject({
+        status: 'PENDING',
+        score: 0,
+        answerFeedback: 'Written answers are not graded in practice.',
+      });
+
+      const ungraded = await submit(essayOnly);
+      expect(ungraded.gradingStatus ?? null).toBeNull();
+      expect(ungraded.totalMaxScore).toBe(0);
+    }, 120000);
+
     it('leaves out the peer question a strict attempt adds, and records no peer response', async () => {
       await seedCourse();
       const video = await addVideo();

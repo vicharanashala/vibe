@@ -240,10 +240,10 @@ export function useStudyQuizResults(courseId: string, versionId: string, enabled
   });
 }
 
-/** "4/5" for a practice score, or undefined when the quiz doesn't show scores. */
+/** "4/5" for a practice score, or undefined when the quiz doesn't show scores or has nothing to score. */
 export function practiceScore(result: StudyQuizResult | undefined, which: 'bestScore' | 'latestScore' = 'bestScore'): string | undefined {
   const score = result?.[which];
-  return score != null && result?.maxScore != null ? `${score}/${result.maxScore}` : undefined;
+  return score != null && result?.maxScore ? `${score}/${result.maxScore}` : undefined;
 }
 
 export function useStudyProgress(courseId: string, versionId: string, enabled = true) {

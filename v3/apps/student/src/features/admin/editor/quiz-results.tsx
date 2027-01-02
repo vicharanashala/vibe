@@ -624,6 +624,7 @@ function AttemptSheet({
                   const correct = r.status === 'CORRECT';
                   const partial =
                     r.status === 'PARTIAL' || r.status === 'PARTIALLY_CORRECT';
+                  const unmarked = r.status === 'PENDING';
                   return (
                     <li key={`${r.questionId}-${i}`}>
                       <Card className="gap-2 px-4 py-3">
@@ -649,21 +650,27 @@ function AttemptSheet({
                             'flex items-center gap-1.5 text-sm font-medium',
                             correct
                               ? 'text-emerald-700 dark:text-emerald-400'
-                              : partial
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-destructive',
+                              : unmarked
+                                ? 'text-muted-foreground'
+                                : partial
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-destructive',
                           )}
                         >
                           {correct ? (
                             <CheckCircle2Icon className="size-4" aria-hidden />
+                          ) : unmarked ? (
+                            <ClockIcon className="size-4" aria-hidden />
                           ) : (
                             <XCircleIcon className="size-4" aria-hidden />
                           )}
                           {correct
                             ? 'Correct'
-                            : partial
-                              ? 'Partly correct'
-                              : 'Incorrect'}
+                            : unmarked
+                              ? 'Awaiting review'
+                              : partial
+                                ? 'Partly correct'
+                                : 'Incorrect'}
                         </p>
                         {r.feedback && (
                           <p className="text-sm text-muted-foreground">

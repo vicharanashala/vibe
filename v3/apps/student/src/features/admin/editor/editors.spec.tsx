@@ -435,6 +435,47 @@ describe('quiz results', () => {
     );
   });
 
+  it('shows a written answer as awaiting review, not incorrect', async () => {
+    const user = userEvent.setup();
+    const { submissions } = studio.results;
+    const [first, ...others] = submissions.data;
+    const [answer, ...answers] = first.gradingResult.overallFeedback;
+    const waiting = {
+      ...submissions,
+      data: [
+        {
+          ...first,
+          gradingResult: {
+            ...first.gradingResult,
+            overallFeedback: [
+              { ...answer, status: 'PENDING', score: 0 },
+              ...answers,
+            ],
+          },
+        },
+        ...others,
+      ],
+    };
+    api.GET.mockImplementation(
+      async (
+        path: string,
+        opts?: { params?: { path?: Record<string, string> } },
+      ) => (path === SUBMISSIONS ? ok(waiting) : studioGet(path, opts)),
+    );
+    renderApp(resultsUrl);
+    await user.click(await screen.findByRole('tab', { name: 'Results' }));
+    await user.click(await screen.findByRole('tab', { name: /Attempts/ }));
+    await user.click(
+      (
+        await within(await screen.findByRole('table')).findAllByRole('button', {
+          name: /view answers/,
+        })
+      )[0],
+    );
+    const sheet = await screen.findByRole('dialog');
+    expect(within(sheet).getAllByText('Awaiting review')).toHaveLength(1);
+  });
+
   it('says so when nobody has attempted the quiz yet', async () => {
     const user = userEvent.setup();
     renderApp(lessonUrl(`item=${QUIZ_ITEM_ID}`));

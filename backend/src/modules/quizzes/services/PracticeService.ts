@@ -226,12 +226,19 @@ export class PracticeService {
       answers ?? [],
       this.questions,
     );
-    // Same response shape as a strict submit (AttemptService.submit).
+    // Same response shape as a strict submit (AttemptService.submit), except
+    // that nobody reviews practice: descriptive answers stay ungraded, and so
+    // does a quiz with nothing else in it.
     grading = {
       ...grading,
+      gradingStatus:
+        grading.gradingStatus === 'PENDING' ? undefined : grading.gradingStatus,
       overallFeedback: grading.overallFeedback.map(each => ({
         ...each,
         questionId: new ObjectId(each.questionId),
+        ...(each.status === 'PENDING'
+          ? {answerFeedback: 'Written answers are not graded in practice.'}
+          : {}),
       })),
     };
     const result = buildGradingResult(quiz, grading);
