@@ -5,6 +5,7 @@ import { Progress } from '@/components/ui/progress';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useStudyProgress } from '@/features/learn/queries';
+import type { CourseMode } from '@/features/study-mode/study-mode';
 
 /** Course cover: deterministic generative art (boring-avatars), seeded by the course id. */
 export function CourseCover({ name, seed, className }: { name: string; seed?: string; className?: string }) {
@@ -38,6 +39,14 @@ export function percentOf(e: { percentCompleted?: number; completedItems?: numbe
   return total ? ((e.completedItems ?? 0) / total) * 100 : 0;
 }
 
+/**
+ * Which progress numbers a course shows: both, or only the one mode a
+ * strict-only or study-only course offers (spec v3/study-progress).
+ */
+export function progressShown(courseMode: CourseMode): { strict: boolean; study: boolean } {
+  return { strict: courseMode !== 'study', study: courseMode !== 'strict' };
+}
+
 const TONES = {
   strict: {
     dot: 'bg-emerald-500',
@@ -54,7 +63,7 @@ const TONES = {
 export const STRICT_PROGRESS_HINT =
   'Lessons completed in strict mode. This is your course progress: it counts towards completion and your certificate.';
 export const STUDY_PROGRESS_HINT =
-  'Videos and articles you’ve studied in study mode or completed in strict mode. It doesn’t count towards completion or your certificate.';
+  'Lessons you’ve studied or practised in study mode, or completed in strict mode, out of those study mode offers. It doesn’t count towards completion or your certificate.';
 
 /**
  * One progress figure: a coloured dot and label, the percentage, a slim bar
@@ -121,9 +130,10 @@ export function ProgressMeter({
 }
 
 /**
- * The student's study progress (studied or completed videos and articles that
- * allow study mode), shown next to — never instead of — strict progress.
- * Renders nothing until it loads, if it fails, or when nothing can be studied.
+ * The student's study progress (lessons available in study mode that were
+ * studied, practised or completed in strict mode), shown next to — never
+ * instead of — strict progress. Renders nothing until it loads, if it fails,
+ * or when nothing can be studied.
  */
 export function StudyProgressSummary({
   courseId,
@@ -142,11 +152,11 @@ export function StudyProgressSummary({
   return (
     <ProgressMeter
       tone="study"
-      label="Study"
+      label="Study progress"
       value={percentStudied}
       ariaLabel="Study progress"
       size={variant === 'compact' ? 'sm' : 'md'}
-      caption={variant === 'compact' ? undefined : `${studiedItems} of ${totalItems} videos & articles`}
+      caption={variant === 'compact' ? undefined : `${studiedItems} of ${totalItems} lessons`}
       hint={variant === 'compact' ? undefined : STUDY_PROGRESS_HINT}
       className={className}
     />

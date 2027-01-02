@@ -218,6 +218,15 @@ describe('AttemptService.save answer validation', () => {
 
   it('does not validate answers for a skip', async () => {
     const {service, attemptRepository} = makeService(attempt);
+    // A student who is allowed to skip: skipping is on, after five attempts.
+    (service as any).quizRepository = {
+      getById: async () => ({details: {allowSkip: true}}),
+    };
+    (service as any).userQuizMetricsRepository = {
+      get: async () => ({
+        attempts: Array.from({length: 5}, () => ({attemptId: new ObjectId()})),
+      }),
+    };
     await expect(save(service, undefined, true)).resolves.toMatchObject({
       status: 'saved',
     });

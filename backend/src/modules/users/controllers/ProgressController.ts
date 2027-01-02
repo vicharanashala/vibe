@@ -5,6 +5,7 @@ import {
   StudyViewBody,
   StudyViewResponse,
   StudyProgressResponse,
+  StudyQuizResultResponse,
   StartItemParams,
   StartItemBody,
   StartItemResponse,
@@ -134,7 +135,7 @@ Rejected for quizzes and other lesson types (400), lessons outside the course ve
   @OpenAPI({
     summary: "Get the caller's study progress in a course version",
     description:
-      'Study-allowed videos and articles the caller studied in study mode or completed in strict mode, over all study-allowed videos and articles. Separate from (and never part of) strict progress.',
+      'Study-allowed videos, articles and quizzes the caller studied or practised in study mode or completed in strict mode, over all study-allowed videos, articles and quizzes, with their study quiz results. Separate from (and never part of) strict progress.',
   })
   @Authorized()
   @Get('/progress/courses/:courseId/versions/:versionId/study-progress')
@@ -145,6 +146,29 @@ Rejected for quizzes and other lesson types (400), lessons outside the course ve
     @Ability(getProgressAbility) {user},
   ): Promise<StudyProgressResponse> {
     return this.studyProgressService.studyProgressFor(
+      user._id.toString(),
+      params.courseId,
+      params.versionId,
+    );
+  }
+
+  @OpenAPI({
+    summary: "Get the caller's study quiz results in a course version",
+    description:
+      "Per quiz the caller practised in study mode: number of practice submissions, best and latest score, maximum score, first and last practice. Scores are left out for quizzes that don't show the score after submission. Strict attempts never appear here.",
+  })
+  @Authorized()
+  @Get('/progress/courses/:courseId/versions/:versionId/study-quiz-results')
+  @HttpCode(200)
+  @ResponseSchema(StudyQuizResultResponse, {
+    description: 'Study quiz results',
+    isArray: true,
+  })
+  async getStudyQuizResults(
+    @Params() params: GetUserProgressParams,
+    @Ability(getProgressAbility) {user},
+  ): Promise<StudyQuizResultResponse[]> {
+    return this.studyProgressService.studyQuizResultsFor(
       user._id.toString(),
       params.courseId,
       params.versionId,

@@ -1,10 +1,15 @@
-import {ItemType} from '#root/shared/interfaces/models.js';
+import {
+  COURSE_MODES,
+  CourseMode,
+  ItemType,
+} from '#root/shared/interfaces/models.js';
 import {Type} from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsMongoId,
   IsNumber,
@@ -260,6 +265,11 @@ class BundleVersion {
   @IsOptional()
   @IsString()
   supportLink?: string;
+
+  // Absent reads as 'both'.
+  @IsOptional()
+  @IsIn(COURSE_MODES)
+  courseMode?: CourseMode;
 }
 
 /**
