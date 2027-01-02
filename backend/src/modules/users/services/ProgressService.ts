@@ -1,4 +1,8 @@
-import {Item, ItemsGroup} from '#courses/classes/transformers/Item.js';
+import {
+  Item,
+  ItemsGroup,
+  QuizItem,
+} from '#courses/classes/transformers/Item.js';
 import {COURSES_TYPES} from '#courses/types.js';
 import {ContentLockService} from '#courses/services/ContentLockService.js';
 import {locateItem} from '#courses/utils/locateItem.js';
@@ -42,6 +46,7 @@ import {
 import {
   QuizRepository,
   UserQuizMetricsRepository,
+  AttemptRepository,
 } from '#root/modules/quizzes/repositories/index.js';
 import { EnrollmentRepository } from '#root/shared/index.js';
 import { PROJECTS_TYPES } from '#root/modules/projects/types.js';
@@ -154,6 +159,9 @@ class ProgressService extends BaseService {
 
     @inject(COURSES_TYPES.ContentLockService)
     private readonly contentLockService: ContentLockService,
+
+    @inject(QUIZZES_TYPES.AttemptRepo)
+    private readonly attemptRepository: AttemptRepository,
   ) {
     super(database);
   }
@@ -4817,6 +4825,50 @@ class ProgressService extends BaseService {
     }
   }
 
+  /**
+   * What skipping an unfinished lesson may do, decided from server records:
+   * - COMPLETE: the item is optional, or a quiz that has no questions
+   * - MOVE_ON: a quiz with no attempts left; the student moves on, but the
+   *   quiz is not counted as completed
+   * Any other skip is refused.
+   */
+  private async resolveItemSkip(
+    item: Item,
+    userId: string,
+    itemId: string,
+    cohortId?: string,
+    session?: ClientSession,
+  ): Promise<'COMPLETE' | 'MOVE_ON'> {
+    if (item.isOptional === true) return 'COMPLETE';
+
+    if (item.type === 'QUIZ') {
+      const {questionBankRefs} = (item as QuizItem).details ?? {};
+      if (!questionBankRefs?.length) return 'COMPLETE';
+
+      const metrics = await this.userQuizMetricsRepository.get(
+        userId,
+        itemId,
+        cohortId,
+        session,
+      );
+      // Banks can be linked but hold no questions; the attempt shows that.
+      const latestAttempt = metrics?.latestAttemptId
+        ? await this.attemptRepository.getById(
+            metrics.latestAttemptId.toString(),
+            itemId,
+            cohortId,
+            session,
+          )
+        : null;
+      if (latestAttempt?.questionDetails?.length === 0) return 'COMPLETE';
+
+      // -1 means unlimited attempts, so only 0 is "used up".
+      if (metrics?.remainingAttempts === 0) return 'MOVE_ON';
+    }
+
+    throw new BadRequestError('This lesson cannot be skipped');
+  }
+
   // In ProgressService.ts
   async skipItem(
     userId: string,
@@ -4832,10 +4884,6 @@ class ProgressService extends BaseService {
     if (!item) {
       throw new NotFoundError(`Item ${itemId} not found`);
     }
-
-    // if (item.isOptional !== true) {
-    //   throw new BadRequestError('Item is not marked as optional');
-    // }
 
     // Get or create progress
 
@@ -4900,7 +4948,53 @@ class ProgressService extends BaseService {
       session,
     );
 
-    if (!alreadyCompleted) {
+    // The item's own place in the course; the progress pointer can be elsewhere.
+    const itemsGroup = await this.itemRepo.findItemsGroupByItemId(
+      itemId,
+      session,
+    );
+    const place = await this.courseRepo.getItemGroupInfo(
+      itemsGroup?._id,
+      session,
+    );
+    if (!place) {
+      throw new NotFoundError(`Item ${itemId} not found in the course`);
+    }
+    const moduleId = place.moduleId.toString();
+    const sectionId = place.sectionId.toString();
+    const strictModeEnabled = await this.isItemStrictModeEnabled(
+      courseVersion,
+      moduleId,
+      sectionId,
+      itemId,
+    );
+
+    const skip = alreadyCompleted
+      ? null
+      : await this.resolveItemSkip(item, userId, itemId, cohortId, session);
+
+    if (
+      skip &&
+      strictModeEnabled &&
+      (await this.getCourseSettingService().isLinearProgressionEnabled(
+        courseId,
+        courseVersionId,
+      ))
+    ) {
+      await this.validateProgressPositionOrPreviousCompleted(
+        progress,
+        courseVersion,
+        userId,
+        courseId,
+        courseVersionId,
+        moduleId,
+        sectionId,
+        itemId,
+        cohortId,
+      );
+    }
+
+    if (skip === 'COMPLETE') {
       // ── ###. Item not yet completed → create + immediately close a watchTime ──
       // No open record at all → start one and stop it right away
       const watchTimeId = await this.progressRepository.startItemTracking(
@@ -4922,11 +5016,16 @@ class ProgressService extends BaseService {
     }
     // ── ### Already completed  fall through without touching watchTime
 
+    // Items outside strict mode must not move the strict-mode progress cursor.
+    if (!strictModeEnabled) {
+      return {message: 'Item skipped successfully', alreadyCompleted};
+    }
+
     // Get the next item
     const nextItem = await this.getNextItemInSequence(
       courseVersion,
-      progress?.currentModule?.toString(),
-      progress?.currentSection?.toString(),
+      moduleId,
+      sectionId,
       itemId,
     );
 

@@ -29,6 +29,7 @@ import { EnrollmentService } from "#root/modules/users/services/EnrollmentServic
 import { ProgressService } from "#root/modules/users/services/ProgressService.js";
 import { FeedbackRepository } from "#root/modules/quizzes/repositories/providers/mongodb/FeedbackRepository.js";
 import { LedgerRepository } from "#root/modules/hpSystem/repositories/index.js";
+import {AttemptRepository} from '#root/modules/quizzes/repositories/index.js';
 
 interface WorkerData {
   inviteIds: string[];
@@ -106,6 +107,7 @@ const progressService = new ProgressService(
   feedbackRepo,
   database,
   new ContentLockService(courseRepo, itemRepo, enrollmentRepo),
+  new AttemptRepository(database),
 );
 const enrollmentService = new EnrollmentService(
   enrollmentRepo,

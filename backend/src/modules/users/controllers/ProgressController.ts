@@ -913,11 +913,15 @@ It returns an empty body with a 200 status code.
   @OpenAPI({
     summary: 'Skip an optional item',
     description:
-      'this allows to change isOptional for items, does not return anything on success',
+      'Skips an optional item. Also moves on from a quiz that has no questions or no attempts left. Any other item is refused.',
   })
   @Authorized()
   @Post('/items/:itemId/skip')
   @OnUndefined(200)
+  @ResponseSchema(BadRequestErrorResponse, {
+    description: 'This lesson cannot be skipped',
+    statusCode: 400,
+  })
   @ResponseSchema(InternalServerErrorResponse, {
     description: 'Could not skip the item',
     statusCode: 500,

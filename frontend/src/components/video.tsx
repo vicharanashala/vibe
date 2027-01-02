@@ -4,7 +4,7 @@ import { Slider } from '@/components/ui/slider';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
 import { Play, Pause, SkipBack, SkipForward, Volume2, Captions, Loader2, XCircle, Maximize, Minimize, FastForward, ChevronRight } from 'lucide-react';
-import { useSkipOptionalItem, useStartItem, useStopItem, useStoreWatchTimeTrack, useUpsertWatchTime } from '../hooks/hooks';
+import { useStartItem, useStopItem, useStoreWatchTimeTrack, useUpsertWatchTime } from '../hooks/hooks';
 import { fetchClient } from '@/lib/openapi';
 
 
@@ -332,25 +332,8 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
   const seekDetectionRef = useRef(false);
   const captureInProgressRef = useRef(false);
 
-  // HANDLE STOP FAILED CASE, SHOW SKIP OPTION IF FAILED
+  // HANDLE STOP FAILED CASE, OFFER ANOTHER TRY IF FAILED
   const [isStopFailed, setIsStopFailed] = useState(false);
-  const { mutateAsync: skipItemAsync, isPending: isSkipping } = useSkipOptionalItem();
-
-
-  const handleSkipItem = async () => {
-    if (!currentCourse?.itemId) return;
-    try {
-
-      await skipItemAsync({ params: { path: { itemId: currentCourse?.itemId } } });
-      // toast.success('Item skipped successfully');
-      handlePlayPause()
-      console.log("Handle skip called stop API....")
-      onNext?.();
-    } catch (error) {
-      console.error('Error skipping item:', error);
-      toast.error('Failed to skip item');
-    }
-  };
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -459,7 +442,7 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
   const handlePlayPause = useCallback(() => {
     const player = playerRef.current;
     if (!player || typeof player.pauseVideo !== 'function' || stopInFlightRef.current) return;
-    if (playing || isSkipping || isStopFailed || isStopping) {
+    if (playing || isStopFailed || isStopping) {
       player.pauseVideo();
     } else {
       // Prevent playing if current time is at or beyond endTime
@@ -470,7 +453,7 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
       }
       setTimeout(() => { playerRef.current?.setPlaybackRate?.(playbackRate); }, 50);
     }
-  }, [playing, endTimeSeconds, currentTime, isSkipping, isStopFailed, isStopping, playbackRate]);
+  }, [playing, endTimeSeconds, currentTime, isStopFailed, isStopping, playbackRate]);
 
   const handleBackward = () => {
     const player = playerRef.current;
@@ -1489,6 +1472,15 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  // Save the finished video again. One more failure brings the overlay back.
+  const retryStop = async () => {
+    const watchItemId = watchItemIdRef.current || currentCourse?.watchItemId;
+    if (!watchItemId) return;
+    stopFailCountRef.current = 2;
+    const success = await handleStopItem(watchItemId, 0);
+    if (success) onNext?.();
+  };
+
  const playVideoAgain = () => {
   const player = playerRef.current;
   if (!player) return;
@@ -1548,13 +1540,13 @@ const Video = forwardRef<VideoRef, VideoProps>(function Video({ URL, source, ass
         position="bottom-right"
         onCancel={() => setIsStopFailed(false)}
         onConfirm={() => {
-          handleSkipItem();
           setIsStopFailed(false);
+          retryStop();
         }}
         handlePlayPause={()=>{playVideoAgain(); setIsStopFailed(false)}}
       />
 
-      <NavigatingOverlay visible={isStopping || isSkipping} />
+      <NavigatingOverlay visible={isStopping} />
 
       <div
         ref={videoContainerRef}
@@ -2699,7 +2691,7 @@ export function ConfirmOverlay({
               className="bg-red-50 text-red-600 hover:bg-white hover:text-red-700 font-semibold"
               onClick={message === "Invalid watch time" ? handlePlayPause : onConfirm}
             >
-              {message === "Invalid watch time" ? "OK" : "Continue"}
+              {message === "Invalid watch time" ? "OK" : "Try again"}
             </Button>
           </div>
         </CardContent>
