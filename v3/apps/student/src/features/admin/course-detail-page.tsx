@@ -78,7 +78,7 @@ export function CourseDetailPage({
   const course = useCourse(courseId);
   const version = useCourseVersion(versionId);
   const navigate = useNavigate();
-  const { canManage: canManageCohorts } = useCohortRights(versionId);
+  const { canEditCohorts } = useCohortRights(versionId);
   const [inviteOpen, setInviteOpen] = useState(false);
   /** People shows only this cohort's students; empty means everyone. */
   const [peopleCohort, setPeopleCohort] = useState('');
@@ -167,7 +167,7 @@ export function CourseDetailPage({
           <TabsTrigger value="people" className="flex-none px-0.5">
             People
           </TabsTrigger>
-          {canManageCohorts && (
+          {canEditCohorts && (
             <TabsTrigger value="cohorts" className="flex-none px-0.5">
               Cohorts
             </TabsTrigger>
