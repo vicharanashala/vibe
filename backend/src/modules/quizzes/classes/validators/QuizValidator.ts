@@ -1531,6 +1531,26 @@ class SubmissionResponse implements ISubmission {
   submittedAt: Date;
 
   @IsOptional()
+  @IsNumber()
+  @JSONSchema({
+    description: 'Seconds from starting the attempt to submitting it',
+    type: 'number',
+    example: 95.2,
+  })
+  timeTakenSeconds?: number;
+
+  @IsOptional()
+  @IsEnum(['TOO_FAST', 'OVER_TIME'])
+  @JSONSchema({
+    description:
+      'Set when the submission was very fast or ran past the time limit',
+    type: 'string',
+    enum: ['TOO_FAST', 'OVER_TIME'],
+    example: 'TOO_FAST',
+  })
+  timingFlag?: ISubmission['timingFlag'];
+
+  @IsOptional()
   @JSONSchema({
     description: 'Grading result for the submission',
     type: 'object',
