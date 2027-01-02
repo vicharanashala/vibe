@@ -2,6 +2,7 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   ClockIcon,
+  PencilLineIcon,
   RotateCcwIcon,
   SearchIcon,
   XCircleIcon,
@@ -57,6 +58,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { ConfirmDialog, ErrorText, formatDate, StatStrip } from '../studio-ui';
+import { AttemptAnswers } from './attempt-answers';
 import {
   useQuizAnalytics,
   useQuizAttempts,
@@ -68,6 +70,8 @@ import {
 
 const pct = (a: QuizAttemptResult) =>
   a.maxScore ? Math.round((a.score / a.maxScore) * 100) : 0;
+/** Nothing in the attempt has a score until its written answers are marked. */
+const isUnmarked = (a: QuizAttemptResult) => a.pendingReview && !a.maxScore;
 const studentName = (a: QuizAttemptResult) =>
   [a.user.firstName, a.user.lastName].filter(Boolean).join(' ') || 'Student';
 
@@ -95,6 +99,25 @@ export function AttemptStatus({ status }: { status: string }) {
     <Badge variant="outline" className="gap-1 text-muted-foreground">
       <ClockIcon aria-hidden /> Grading
     </Badge>
+  );
+}
+
+function AttemptBadges({ attempt: a }: { attempt: QuizAttemptResult }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1.5">
+      {/* With written answers only, there's no result until they're marked. */}
+      {!(a.pendingReview && a.status === 'PENDING') && (
+        <AttemptStatus status={a.status} />
+      )}
+      {a.pendingReview && (
+        <Badge
+          variant="outline"
+          className="gap-1 border-amber-600/30 text-amber-700 dark:text-amber-400"
+        >
+          <PencilLineIcon aria-hidden /> To review
+        </Badge>
+      )}
+    </span>
   );
 }
 
@@ -164,7 +187,9 @@ export function QuizResults({
         <AttemptsList
           quizId={quizId}
           questions={questions}
+          passThreshold={passThreshold}
           canReset={maxAttempts !== -1}
+          toReview={all.data.attempts.filter((a) => a.pendingReview).length}
         />
       )}
     </div>
@@ -192,7 +217,8 @@ function ResultsSummary({
       to: i === 9 ? 100 : i * 10 + 9,
       count: 0,
     }));
-    for (const a of attempts) b[Math.min(9, Math.floor(pct(a) / 10))].count++;
+    for (const a of attempts)
+      if (!isUnmarked(a)) b[Math.min(9, Math.floor(pct(a) / 10))].count++;
     return b;
   }, [attempts]);
   const peak = Math.max(1, ...buckets.map((b) => b.count));
@@ -347,21 +373,29 @@ const SORTS: { value: AttemptSort; label: string }[] = [
 function AttemptsList({
   quizId,
   questions,
+  passThreshold,
   canReset,
+  toReview,
 }: {
   quizId: string;
   questions: DraftQuestion[];
+  passThreshold: number;
   canReset: boolean;
+  /** How many attempts have written answers to mark. */
+  toReview: number;
 }) {
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<'all' | 'PASSED' | 'FAILED'>('all');
+  const [status, setStatus] = useState<'all' | 'REVIEW' | 'PASSED' | 'FAILED'>(
+    'all',
+  );
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<AttemptSort>('date_desc');
   const [open, setOpen] = useState<QuizAttemptResult | null>(null);
   const attempts = useQuizAttempts(quizId, {
     page,
     limit: 20,
-    status: status === 'all' ? undefined : status,
+    status: status === 'PASSED' || status === 'FAILED' ? status : undefined,
+    pendingReview: status === 'REVIEW',
     search: search.trim() || undefined,
     sort,
   });
@@ -372,7 +406,12 @@ function AttemptsList({
       (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen(a)),
     tabIndex: 0,
     role: 'button' as const,
-    'aria-label': `${studentName(a)}, ${pct(a)}%, ${a.status.toLowerCase()}: view answers`,
+    'aria-label': `${studentName(a)}, ${[
+      !isUnmarked(a) && `${pct(a)}%, ${a.status.toLowerCase()}`,
+      a.pendingReview && 'to review',
+    ]
+      .filter(Boolean)
+      .join(', ')}: view answers`,
   });
 
   return (
@@ -387,6 +426,14 @@ function AttemptsList({
         >
           <TabsList>
             <TabsTrigger value="all">All</TabsTrigger>
+            <TabsTrigger value="REVIEW">
+              To review{' '}
+              {toReview > 0 && (
+                <span className="text-muted-foreground tabular-nums">
+                  {toReview}
+                </span>
+              )}
+            </TabsTrigger>
             <TabsTrigger value="PASSED">Passed</TabsTrigger>
             <TabsTrigger value="FAILED">Failed</TabsTrigger>
           </TabsList>
@@ -422,7 +469,9 @@ function AttemptsList({
       {attempts.isError && <ErrorText error={attempts.error} />}
       {attempts.data && attempts.data.attempts.length === 0 && (
         <p className="rounded-2xl border border-border bg-card px-5 py-8 text-center text-sm text-muted-foreground">
-          No attempts match.
+          {status === 'REVIEW' && !search.trim()
+            ? 'No attempts are waiting for review.'
+            : 'No attempts match.'}
         </p>
       )}
 
@@ -450,13 +499,19 @@ function AttemptsList({
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm tabular-nums">
-                    <span className="font-semibold">{pct(a)}%</span>{' '}
-                    <span className="text-muted-foreground">
-                      ({a.score}/{a.maxScore})
+                  {isUnmarked(a) ? (
+                    <span className="text-sm text-muted-foreground">
+                      Not marked yet
                     </span>
-                  </span>
-                  <AttemptStatus status={a.status} />
+                  ) : (
+                    <span className="text-sm tabular-nums">
+                      <span className="font-semibold">{pct(a)}%</span>{' '}
+                      <span className="text-muted-foreground">
+                        ({a.score}/{a.maxScore})
+                      </span>
+                    </span>
+                  )}
+                  <AttemptBadges attempt={a} />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {formatDate(a.submittedAt)}
@@ -493,22 +548,28 @@ function AttemptsList({
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="flex w-36 items-center gap-2">
-                        <Progress
-                          value={pct(a)}
-                          className="h-1.5 flex-1"
-                          aria-hidden
-                        />
-                        <span className="w-20 text-right text-sm tabular-nums">
-                          {pct(a)}%{' '}
-                          <span className="text-xs text-muted-foreground">
-                            ({a.score}/{a.maxScore})
-                          </span>
+                      {isUnmarked(a) ? (
+                        <span className="text-sm text-muted-foreground">
+                          Not marked yet
                         </span>
-                      </div>
+                      ) : (
+                        <div className="flex w-36 items-center gap-2">
+                          <Progress
+                            value={pct(a)}
+                            className="h-1.5 flex-1"
+                            aria-hidden
+                          />
+                          <span className="w-20 text-right text-sm tabular-nums">
+                            {pct(a)}%{' '}
+                            <span className="text-xs text-muted-foreground">
+                              ({a.score}/{a.maxScore})
+                            </span>
+                          </span>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
-                      <AttemptStatus status={a.status} />
+                      <AttemptBadges attempt={a} />
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap text-muted-foreground">
                       {formatDate(a.submittedAt)}
@@ -555,7 +616,13 @@ function AttemptsList({
         quizId={quizId}
         attempt={open}
         onClose={() => setOpen(null)}
+        onMarked={() => {
+          setOpen(null);
+          // The marked attempt leaves the list, which can empty its last page.
+          if (status === 'REVIEW') setPage(1);
+        }}
         questions={questions}
+        passThreshold={passThreshold}
         canReset={canReset}
       />
     </div>
@@ -566,20 +633,21 @@ function AttemptSheet({
   quizId,
   attempt,
   onClose,
+  onMarked,
   questions,
+  passThreshold,
   canReset,
 }: {
   quizId: string;
   attempt: QuizAttemptResult | null;
   onClose: () => void;
+  onMarked: () => void;
   questions: DraftQuestion[];
+  passThreshold: number;
   canReset: boolean;
 }) {
   const reset = useResetQuizAttempts(quizId);
   const [confirming, setConfirming] = useState(false);
-  const byId = new Map(
-    questions.filter((q) => q.id).map((q, i) => [q.id!, { q, n: i + 1 }]),
-  );
 
   return (
     <Sheet open={!!attempt} onOpenChange={(o) => !o && onClose()}>
@@ -599,82 +667,34 @@ function AttemptSheet({
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <span className="text-2xl font-semibold tabular-nums">
-                  {pct(attempt)}%
-                </span>
-                <span className="text-sm text-muted-foreground tabular-nums">
-                  {attempt.score} of {attempt.maxScore} points
-                </span>
-                <AttemptStatus status={attempt.status} />
+                {isUnmarked(attempt) ? (
+                  <span className="text-sm text-muted-foreground">
+                    Not marked yet
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-2xl font-semibold tabular-nums">
+                      {pct(attempt)}%
+                    </span>
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      {attempt.score} of {attempt.maxScore} points
+                    </span>
+                  </>
+                )}
+                <AttemptBadges attempt={attempt} />
               </div>
               <p className="text-xs text-muted-foreground">
                 Submitted {formatDate(attempt.submittedAt)}
               </p>
             </SheetHeader>
-            <ol className="grid gap-3 px-4 pb-4">
-              {[...attempt.questions]
-                // Quiz order, not the order this student happened to see them in.
-                .sort(
-                  (x, y) =>
-                    (byId.get(x.questionId)?.n ?? 99) -
-                    (byId.get(y.questionId)?.n ?? 99),
-                )
-                .map((r, i) => {
-                  const match = byId.get(r.questionId);
-                  const correct = r.status === 'CORRECT';
-                  const partial =
-                    r.status === 'PARTIAL' || r.status === 'PARTIALLY_CORRECT';
-                  return (
-                    <li key={`${r.questionId}-${i}`}>
-                      <Card className="gap-2 px-4 py-3">
-                        <div className="flex items-start justify-between gap-3 text-sm">
-                          <span className="flex min-w-0 gap-1.5">
-                            <span className="text-muted-foreground tabular-nums">
-                              {match ? match.n : i + 1}.
-                            </span>
-                            {match ? (
-                              <RichText text={match.q.text} inline />
-                            ) : (
-                              <span className="text-muted-foreground">
-                                A question no longer in this quiz
-                              </span>
-                            )}
-                          </span>
-                          <span className="shrink-0 text-muted-foreground tabular-nums">
-                            {r.score} pts
-                          </span>
-                        </div>
-                        <p
-                          className={cn(
-                            'flex items-center gap-1.5 text-sm font-medium',
-                            correct
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : partial
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-destructive',
-                          )}
-                        >
-                          {correct ? (
-                            <CheckCircle2Icon className="size-4" aria-hidden />
-                          ) : (
-                            <XCircleIcon className="size-4" aria-hidden />
-                          )}
-                          {correct
-                            ? 'Correct'
-                            : partial
-                              ? 'Partly correct'
-                              : 'Incorrect'}
-                        </p>
-                        {r.feedback && (
-                          <p className="text-sm text-muted-foreground">
-                            {r.feedback}
-                          </p>
-                        )}
-                      </Card>
-                    </li>
-                  );
-                })}
-            </ol>
+            <AttemptAnswers
+              key={attempt.id}
+              quizId={quizId}
+              attempt={attempt}
+              questions={questions}
+              passThreshold={passThreshold}
+              onMarked={onMarked}
+            />
             {canReset && (
               <SheetFooter>
                 <Button variant="outline" onClick={() => setConfirming(true)}>

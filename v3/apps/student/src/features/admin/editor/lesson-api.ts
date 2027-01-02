@@ -1,6 +1,7 @@
 import {
   queryOptions,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -890,7 +891,10 @@ export interface QuizAttemptResult {
   submittedAt: string;
   status: 'PASSED' | 'FAILED' | 'PENDING' | string;
   score: number;
+  /** Leaves out written answers until they are marked. */
   maxScore: number;
+  /** Written answers in this attempt are waiting for a teacher. */
+  pendingReview: boolean;
   user: { firstName?: string; lastName?: string; email?: string };
   questions: {
     questionId: string;
@@ -938,6 +942,7 @@ function toAttempt(s: any): QuizAttemptResult {
     status: g.gradingStatus ?? 'PENDING',
     score: g.totalScore ?? 0,
     maxScore: g.totalMaxScore ?? 0,
+    pendingReview: g.pendingReview === true,
     // The backend sends the whole user document; only these fields are used.
     user: {
       firstName: s.userInfo?.firstName,
@@ -962,6 +967,8 @@ export function useQuizAttempts(
     page: number;
     limit: number;
     status?: 'PASSED' | 'FAILED' | 'PENDING';
+    /** Only attempts with written answers waiting for a teacher. */
+    pendingReview?: boolean;
     search?: string;
     sort?: AttemptSort;
   },
@@ -980,6 +987,7 @@ export function useQuizAttempts(
               limit: opts.limit,
               sort: opts.sort ?? 'date_desc',
               ...(opts.status ? { gradeStatus: opts.status } : {}),
+              ...(opts.pendingReview ? { pendingReview: 'true' } : {}),
               ...(opts.search ? { search: opts.search } : {}),
             } as never,
           },
@@ -1009,5 +1017,148 @@ export function useResetQuizAttempts(quizId: string) {
       void queryClient.invalidateQueries({
         queryKey: ['studio', 'quiz-attempts', quizId],
       }),
+  });
+}
+
+/**
+ * GET /quizzes/quiz/{id}/attempts/{attemptId}: what the student wrote, by
+ * question id. The submissions list has scores and feedback but no answers.
+ */
+export function useWrittenAnswers(
+  quizId: string,
+  attemptId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ['studio', 'quiz-written-answers', quizId, attemptId],
+    enabled,
+    queryFn: async () => {
+      const attempt = unwrap(
+        await api.GET('/api/quizzes/quiz/{quizId}/attempts/{attemptId}', {
+          params: { path: { quizId, attemptId } },
+        }),
+      ) as unknown as {
+        answers?: { questionId: never; answer?: { answerText?: string } }[];
+      };
+      return new Map(
+        (attempt.answers ?? []).map((a) => [
+          toId(a.questionId),
+          a.answer?.answerText ?? '',
+        ]),
+      );
+    },
+  });
+}
+
+/**
+ * Questions by id, for attempts whose questions aren't in the editor's list
+ * (removed since, or from another of the quiz's banks).
+ */
+export function useQuestionsById(ids: string[]) {
+  return useQueries({
+    queries: ids.map((questionId) => ({
+      queryKey: ['studio', 'question', questionId],
+      queryFn: async () =>
+        fromWire(
+          unwrap(
+            await api.GET('/api/quizzes/questions/{questionId}', {
+              params: { path: { questionId } },
+            }),
+          ),
+        ),
+    })),
+    combine: (results) => ({
+      isPending: results.some((r) => r.isPending),
+      questions: results.flatMap((r) => (r.data ? [r.data] : [])),
+    }),
+  });
+}
+
+/** A teacher's mark for one written answer. */
+export interface WrittenMark {
+  score: number;
+  /** The question's full marks. */
+  points: number;
+  feedback: string;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * The attempt's totals once its written answers have these marks. A PENDING
+ * answer isn't in the attempt's maximum yet, so its points are added; an answer
+ * that was marked before is already in both totals.
+ */
+export function markedTotals(
+  attempt: QuizAttemptResult,
+  marks: Map<string, WrittenMark>,
+): { score: number; maxScore: number } {
+  let { score, maxScore } = attempt;
+  for (const q of attempt.questions) {
+    const mark = marks.get(q.questionId);
+    if (!mark) continue;
+    score += mark.score - q.score;
+    if (q.status === 'PENDING') maxScore += mark.points;
+  }
+  return { score: round2(score), maxScore: round2(maxScore) };
+}
+
+/**
+ * POST /quizzes/quiz/{id}/submission/{submissionId}/regrade. The backend
+ * replaces the whole per-question list and takes the attempt off the review
+ * list, so every question is sent back and every written answer needs a mark.
+ */
+export function useMarkAttempt(quizId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      attempt,
+      marks,
+      result,
+    }: {
+      attempt: QuizAttemptResult;
+      marks: Map<string, WrittenMark>;
+      result: 'PASSED' | 'FAILED';
+    }) => {
+      const totals = markedTotals(attempt, marks);
+      return unwrap(
+        await api.POST(
+          '/api/quizzes/quiz/{quizId}/submission/{submissionId}/regrade',
+          {
+            params: { path: { quizId, submissionId: attempt.id } },
+            body: {
+              totalScore: totals.score,
+              totalMaxScore: totals.maxScore,
+              gradingStatus: result,
+              overallFeedback: attempt.questions.map((q) => {
+                const mark = marks.get(q.questionId);
+                const feedback = mark ? mark.feedback.trim() : q.feedback;
+                return {
+                  questionId: q.questionId,
+                  status: !mark
+                    ? q.status
+                    : mark.score >= mark.points
+                      ? 'CORRECT'
+                      : mark.score > 0
+                        ? 'PARTIAL'
+                        : 'INCORRECT',
+                  score: mark ? mark.score : q.score,
+                  ...(feedback ? { answerFeedback: feedback } : {}),
+                };
+              }),
+            } as never,
+          },
+        ),
+      );
+    },
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ['studio', 'quiz-attempts', quizId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['studio', 'quiz-analytics', quizId],
+        }),
+      ]),
   });
 }
