@@ -77,6 +77,23 @@ class QuestionAnswerFeedback implements IQuestionAnswerFeedback {
     example: 'Good job! You answered correctly.',
   })
   answerFeedback?: string; // Optional feedback for the answer
+
+  @IsOptional()
+  @IsArray()
+  @IsString({each: true})
+  @JSONSchema({
+    description: 'Concepts assessed by this question at submission time',
+    type: 'array',
+    items: {type: 'string'},
+  })
+  concepts?: string[];
+  @IsOptional()
+  @IsNumber()
+  @JSONSchema({
+    description: 'Maximum points for this question at submission time',
+    type: 'number',
+  })
+  points?: number;
 }
 
 // Request Schemas

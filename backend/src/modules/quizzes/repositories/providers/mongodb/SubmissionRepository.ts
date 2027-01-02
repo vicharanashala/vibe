@@ -25,9 +25,18 @@ class SubmissionRepository {
     );
 
     // High-priority indexes for read performance
+    const indexes = await this.submissionResultCollection.indexes();
+    const submissionIdentityIndex = indexes.find(
+      index => index.name === 'quizId_1_userId_1_attemptId_1',
+    );
+    if (submissionIdentityIndex && submissionIdentityIndex.unique !== true) {
+      await this.submissionResultCollection.dropIndex(
+        'quizId_1_userId_1_attemptId_1',
+      );
+    }
     await this.submissionResultCollection.createIndex(
       {quizId: 1, userId: 1, attemptId: 1},
-      {name: 'quizId_1_userId_1_attemptId_1', background: true},
+      {name: 'quizId_1_userId_1_attemptId_1', unique: true, background: true},
     );
     await this.submissionResultCollection.createIndex(
       {quizId: 1, 'gradingResult.gradingStatus': 1, submittedAt: -1},
@@ -40,12 +49,29 @@ class SubmissionRepository {
     session?: ClientSession,
   ): Promise<string> {
     await this.init();
-    const result = await this.submissionResultCollection.insertOne(submission, {
-      session,
-    });
-    if (result.acknowledged && result.insertedId) {
-      return result.insertedId.toString();
+    const quizIdObject = ObjectId.isValid(submission.quizId.toString())
+      ? new ObjectId(submission.quizId.toString())
+      : null;
+    const userIdObject = ObjectId.isValid(submission.userId.toString())
+      ? new ObjectId(submission.userId.toString())
+      : null;
+    const attemptIdObject = ObjectId.isValid(submission.attemptId.toString())
+      ? new ObjectId(submission.attemptId.toString())
+      : null;
+    const filter: Record<string, unknown> = {
+      quizId: {$in: [submission.quizId.toString(), ...(quizIdObject ? [quizIdObject] : [])]},
+      userId: {$in: [submission.userId.toString(), ...(userIdObject ? [userIdObject] : [])]},
+      attemptId: {$in: [submission.attemptId.toString(), ...(attemptIdObject ? [attemptIdObject] : [])]},
+    };
+    if (submission.cohortId) {
+      filter.cohortId = submission.cohortId;
     }
+    const result = await this.submissionResultCollection.findOneAndUpdate(
+      filter,
+      {$setOnInsert: submission},
+      {upsert: true, returnDocument: 'after', session},
+    );
+    if (result?._id) return result._id.toString();
     throw new InternalServerError('Failed to create submission result');
   }
 
@@ -100,6 +126,69 @@ class SubmissionRepository {
       userId: result.userId?.toString(),
       attemptId: result.attemptId?.toString(),
     };
+  }
+
+  async claimConceptMastery(
+    submissionId: string,
+    session?: ClientSession,
+  ): Promise<boolean> {
+    await this.init();
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 10 * 60 * 1000);
+    const result = await this.submissionResultCollection.findOneAndUpdate(
+      {
+        _id: new ObjectId(submissionId),
+        $or: [
+          {conceptMasteryStatus: {$exists: false}},
+          {conceptMasteryStatus: 'PENDING'},
+          {
+            conceptMasteryStatus: 'PROCESSING',
+            conceptMasteryProcessingStartedAt: {$lte: staleBefore},
+          },
+        ],
+      },
+      {
+        $set: {
+          conceptMasteryStatus: 'PROCESSING',
+          conceptMasteryProcessingStartedAt: now,
+        },
+      },
+      {returnDocument: 'after', session},
+    );
+    return !!result;
+  }
+
+  async completeConceptMastery(
+    submissionId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    await this.submissionResultCollection.updateOne(
+      {_id: new ObjectId(submissionId)},
+      {
+        $set: {
+          conceptMasteryStatus: 'PROCESSED',
+          conceptMasteryProcessedAt: new Date(),
+        },
+        $unset: {conceptMasteryProcessingStartedAt: ''},
+      },
+      {session},
+    );
+  }
+
+  async resetConceptMasteryClaim(
+    submissionId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    await this.submissionResultCollection.updateOne(
+      {_id: new ObjectId(submissionId)},
+      {
+        $set: {conceptMasteryStatus: 'PENDING'},
+        $unset: {conceptMasteryProcessingStartedAt: ''},
+      },
+      {session},
+    );
   }
 
   async getById(

@@ -4,6 +4,7 @@ import {
   QuestionBankController,
   QuestionController,
   QuizController,
+  ConceptGapController,
 } from './controllers/index.js';
 import {
   AttemptRepository,
@@ -12,11 +13,13 @@ import {
   UserQuizMetricsRepository,
   QuestionBankRepository,
   QuestionRepository,
+  ConceptMasteryRepository,
 } from './repositories/index.js';
 import {
   AttemptService,
   QuestionBankService,
   QuizService,
+  LearningGapAnalyzerService,
 } from './services/index.js';
 import {QUIZZES_TYPES} from './types.js';
 import {QuestionService} from './services/QuestionService.js';
@@ -52,7 +55,10 @@ export const quizzesContainerModule = new ContainerModule(options => {
     .bind(QUIZZES_TYPES.QuestionBankRepo)
     .to(QuestionBankRepository)
     .inSingletonScope();
-
+  options
+    .bind(QUIZZES_TYPES.ConceptMasteryRepo)
+    .to(ConceptMasteryRepository)
+    .inSingletonScope();
   options
     .bind(QUIZZES_TYPES.PracticeAttemptRepo)
     .to(PracticeAttemptRepository)
@@ -76,11 +82,16 @@ export const quizzesContainerModule = new ContainerModule(options => {
     .to(AttemptService)
     .inSingletonScope();
   options.bind(QUIZZES_TYPES.QuizService).to(QuizService).inSingletonScope();
+  options
+    .bind(QUIZZES_TYPES.LearningGapAnalyzerService)
+    .to(LearningGapAnalyzerService)
+    .inSingletonScope();
 
   // Controllers
   options.bind(QuestionController).toSelf().inSingletonScope();
   options.bind(QuestionBankController).toSelf().inSingletonScope();
   options.bind(AttemptController).toSelf().inSingletonScope();
   options.bind(QuizController).toSelf().inSingletonScope();
+  options.bind(ConceptGapController).toSelf().inSingletonScope();
   options.bind(PracticeController).toSelf().inSingletonScope();
 });

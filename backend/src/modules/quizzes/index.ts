@@ -8,6 +8,7 @@ import {QuestionBankController} from './controllers/QuestionBankController.js';
 import {coursesContainerModule} from '#courses/container.js';
 import {AttemptController} from './controllers/AttemptController.js';
 import {QuizController} from './controllers/QuizController.js';
+import {ConceptGapController} from './controllers/ConceptGapController.js';
 import {PracticeController} from './controllers/PracticeController.js';
 import {} from './classes/validators/QuestionBankValidator.js';
 import {
@@ -37,6 +38,7 @@ export const quizzesModuleControllers: Function[] = [
   QuestionBankController,
   AttemptController,
   QuizController,
+  ConceptGapController,
   PracticeController,
 ];
 

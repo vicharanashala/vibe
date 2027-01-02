@@ -74,6 +74,11 @@ import { toast } from 'sonner';
 import type { QuestionRenderView, SaveQuestion, SubmitQuizResponse, QuizSubmissionResponse, FlaggedQuestionResponse, UserQuizMetrics, QuizDetails, QuizAnalytics, QuizPerformance, QuizResults, GradingSystemStatus } from '../types/quiz.types';
 import { RJSFSchema } from '@rjsf/utils';
 
+export {
+  useLearningGaps as useGetLearningGaps,
+  useRecommendations as useGetRecommendations,
+} from './use-concept-gap';
+
 import type {
   NewAnomalyData,
   AnomalyData,
@@ -106,6 +111,7 @@ export interface QuestionBody {
     text: string;
     type: 'SELECT_ONE_IN_LOT' | 'SELECT_MANY_IN_LOT' | 'ORDER_THE_LOTS' | 'NUMERIC_ANSWER_TYPE' | 'DESCRIPTIVE';
     isParameterized: boolean;
+    concepts?: string[];
     parameters?: Array<{
       name: string;
       possibleValues: string[];

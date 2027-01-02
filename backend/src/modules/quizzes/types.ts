@@ -3,6 +3,7 @@
 const TYPES = {
   //Controllers
   QuestionController: Symbol.for('QuestionController'),
+  ConceptGapController: Symbol.for('ConceptGapController'),
 
   //Services
   QuestionService: Symbol.for('QuestionService'),
@@ -10,6 +11,7 @@ const TYPES = {
   QuestionBankService: Symbol.for('QuestionBankService'),
   QuizService: Symbol.for('QuizService'),
   ProgressService: Symbol.for('ProgressService'),
+  LearningGapAnalyzerService: Symbol.for('LearningGapAnalyzerService'),
   PracticeService: Symbol.for('PracticeService'),
 
   //Repositories
@@ -20,6 +22,7 @@ const TYPES = {
   SubmissionRepo: Symbol.for('SubmissionRepo'),
   UserQuizMetricsRepo: Symbol.for('UserQuizMetricsRepo'),
   FeedbackRepo: Symbol.for('FeedbackRepo'),
+  ConceptMasteryRepo: Symbol.for('ConceptMasteryRepo'),
   PracticeAttemptRepo: Symbol.for('PracticeAttemptRepo'),
 };
 

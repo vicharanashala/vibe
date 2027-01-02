@@ -80,6 +80,7 @@ import {getContainer} from '#root/bootstrap/loadModules.js';
 import {SETTING_TYPES} from '#root/modules/setting/types.js';
 import type {SettingRepository} from '#root/shared/database/providers/mongo/repositories/SettingRepository.js';
 import type {StudyViewRepository} from '#root/shared/database/providers/mongo/repositories/StudyViewRepository.js';
+import type {LearningGapAnalyzerService} from './LearningGapAnalyzerService.js';
 
 const PEER_QUESTION_DEFAULT_POINTS = 0;
 const PEER_QUESTION_DEFAULT_TIME_LIMIT_SECONDS = 60;
@@ -137,6 +138,8 @@ class AttemptService extends BaseService {
 
     @inject(USERS_TYPES.EnrollmentRepo)
     private readonly enrollmentRepo?: EnrollmentRepository,
+    @inject(QUIZZES_TYPES.LearningGapAnalyzerService)
+    private readonly learningGapAnalyzerService?: LearningGapAnalyzerService,
   ) {
     super(database);
   }
@@ -565,6 +568,23 @@ class AttemptService extends BaseService {
       cohortId
     );
     if (existingSubmission) {
+      if (
+        existingSubmission.gradingResult &&
+        courseId &&
+        courseVersionId &&
+        this.learningGapAnalyzerService
+      ) {
+        try {
+          await this.learningGapAnalyzerService.processQuizAttempt(
+            attemptId,
+            quizId,
+            courseId,
+            courseVersionId,
+          );
+        } catch (error) {
+          console.error('Failed to reconcile concept mastery on repeated submission:', error);
+        }
+      }
       return existingSubmission.gradingResult
         ? this._buildGradingResult(quiz, existingSubmission.gradingResult)
         : null;
@@ -696,6 +716,23 @@ class AttemptService extends BaseService {
     )
     /* -------------------- UPDATE SUBMISSION (SMALL WRITE) -------------------- */
     await this.submissionRepository.update(submissionId, { gradingResult });
+
+    if (
+      courseId &&
+      courseVersionId &&
+      this.learningGapAnalyzerService
+    ) {
+      try {
+        await this.learningGapAnalyzerService.processQuizAttempt(
+          attemptId,
+          quizId,
+          courseId,
+          courseVersionId,
+        );
+      } catch (error) {
+        console.error('Failed to update concept mastery after quiz submission:', error);
+      }
+    }
 
     const isPassed = gradingResult.gradingStatus === "PASSED"
     if (!isSkipped && (!isItemCompleted || isPassed)) {

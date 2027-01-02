@@ -14,6 +14,7 @@ import type {QuizItem} from '#root/modules/courses/classes/transformers/Item.js'
 import {
   generateRandomParameterMap,
   getSelectedItemTexts,
+  normalizeConcepts,
 } from '#quizzes/utils/index.js';
 import type {QuestionBankService} from './QuestionBankService.js';
 
@@ -140,6 +141,8 @@ export async function gradeAnswers(
     const feedback: IQuestionAnswerFeedback = await new QuestionProcessor(
       question,
     ).grade(answer.answer, quiz, parameterMap, selectedAnswerTexts);
+    feedback.concepts = normalizeConcepts((question as BaseQuestion).concepts);
+    feedback.points = typeof question.points === 'number' ? question.points : 0;
     const res = instanceToPlain(new QuestionAnswerFeedback(feedback));
     feedbacks.push(res as IQuestionAnswerFeedback);
     totalScore += feedback.score;

@@ -26,7 +26,6 @@ import {
   useQuestionById,
   useUpdateQuestion,
 } from '@/hooks/hooks';
-import { render } from 'katex';
 
 type Priority = 'LOW' | 'MEDIUM' | 'HIGH';
 const toPriority = (value: any): Priority =>
@@ -37,6 +36,7 @@ interface QuestionFormData {
     text: string;
     type: 'SELECT_ONE_IN_LOT' | 'SELECT_MANY_IN_LOT' | 'ORDER_THE_LOTS' | 'NUMERIC_ANSWER_TYPE' | 'DESCRIPTIVE';
     isParameterized: boolean;
+    concepts: string[];
     parameters?: Array<{
       name: string;
       possibleValues: string[];
@@ -89,12 +89,14 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
   const [isExpanded, setIsExpanded] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editableOptions, setEditableOptions] = useState<EditableOption[]>([]);
+  const [conceptText, setConceptText] = useState('');
 
   const [editForm, setEditForm] = useState<QuestionFormData>({
     question: {
       text: '',
       type: 'SELECT_ONE_IN_LOT',
       isParameterized: false,
+      concepts: [],
       timeLimitSeconds: 60,
       points: 1,
       priority: 'LOW'
@@ -115,11 +117,13 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
   // Initialize edit form when question data is loaded
   useEffect(() => {
     if (question && !isEditing) {
+      setConceptText(((question as any).concepts || []).join(', '));
       setEditForm({
         question: {
           text: question.text || '',
           type: question.type || 'SELECT_ONE_IN_LOT',
           isParameterized: question.isParameterized || false,
+          concepts: (question as any).concepts || [],
           parameters: question.parameters || [],
           hint: question.hint || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
@@ -145,6 +149,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
 
   const handleStartEdit = () => {
     if (question) {
+      setConceptText(((question as any).concepts || []).join(', '));
       const initialOptions = [];
 
       // For single choice questions
@@ -165,7 +170,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
       // Ensure all options have unique IDs
       setEditableOptions(initialOptions.map((opt, index) => ({
         ...opt,
-        _id: opt._id || `option-${index}-${Date.now()}`
+        _id: (opt as any)._id || `option-${index}-${Date.now()}`
       })));
 
       setIsEditing(true);
@@ -174,6 +179,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           text: question.text || '',
           type: question.type || 'SELECT_ONE_IN_LOT',
           isParameterized: question.isParameterized || false,
+          concepts: (question as any).concepts || [],
           parameters: question.parameters || [],
           hint: question.hint || '',
           timeLimitSeconds: question.timeLimitSeconds || 60,
@@ -200,6 +206,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
     setIsEditing(false);
     setEditableOptions([]);
     if (question) {
+      setConceptText(((question as any).concepts || []).join(', '));
       // Reset form to original question data from details
       const details = question as any || {};
       setEditForm({
@@ -207,6 +214,7 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
           text: details.text || '',
           type: details.type || 'SELECT_ONE_IN_LOT',
           isParameterized: details.isParameterized || false,
+          concepts: details.concepts || [],
           parameters: details.parameters || [],
           hint: details.hint || '',
           timeLimitSeconds: details.timeLimitSeconds || 60,
@@ -271,7 +279,16 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             text: editForm.question.text,
             type: editForm.question.type,
             isParameterized: editForm.question.isParameterized,
-            parameters: editForm.question.parameters,
+            concepts: conceptText
+              .split(',')
+              .map(concept => concept.trim())
+              .filter(Boolean),
+            parameters: editForm.question.parameters
+              ?.filter(parameter => parameter.type === 'number' || parameter.type === 'string')
+              .map(parameter => ({
+                ...parameter,
+                type: parameter.type as 'number' | 'string',
+              })),
             hint: editForm.question.hint,
             timeLimitSeconds: editForm.question.timeLimitSeconds,
             points: editForm.question.points,
@@ -543,6 +560,17 @@ const ExpandableQuestionCard: React.FC<ExpandableQuestionCardProps> = ({
             })}
             className="mt-1 min-h-[100px]"
             rows={4}
+          />
+        </div>
+
+        <div>
+          <Label htmlFor="editConcepts" className="text-sm font-medium">Concepts (optional)</Label>
+          <Input
+            id="editConcepts"
+            placeholder="Binary search, Recursion"
+            value={conceptText}
+            onChange={(e) => setConceptText(e.target.value)}
+            className="mt-1"
           />
         </div>
 

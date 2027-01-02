@@ -30,6 +30,7 @@ interface IQuestion {
   _id?: string | ObjectId;
   text: string;
   type: QuestionType;
+  concepts?: string[];
   isParameterized: boolean;
   bloomLevel?: BloomLevel;
   parameters?: IQuestionParameter[];
@@ -52,6 +53,19 @@ interface INATSolution {
 
 interface IDESSolution {
   solutionText: string;
+}
+
+export interface IUserConceptMastery {
+  _id?: string | ObjectId;
+  userId: string | ObjectId;
+  courseId: string | ObjectId;
+  courseVersionId: string | ObjectId;
+  concept: string;
+  totalAttempted: number;
+  totalCorrect: number;
+  accuracyPercentage: number;
+  lastAssessedAt: Date;
+  updatedAt?: Date;
 }
 
 interface ILotItem {
@@ -80,6 +94,7 @@ interface ISMLSolution {
 }
 
 type ID = string | ObjectId;
+
 
 interface IQuestionBank {
   _id?: string | ObjectId;
